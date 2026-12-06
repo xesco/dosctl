@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/xesco/dosctl/compare/v2.0.0...v2.0.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep UPnP port open while hosting, and harden play, errors and downloads ([d91cf25](https://github.com/xesco/dosctl/commit/d91cf25c1a55abea1fb9adc50f97293c0c15f432))
+
 # [2.0.0](https://github.com/xesco/dosctl/compare/v1.11.0...v2.0.0) (2026-09-15)
 
 
