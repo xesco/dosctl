@@ -144,6 +144,15 @@ class TestPortMapping:
         assert "UDP" in body
 
     @patch("dosctl.lib.upnp.urlopen")
+    def test_renewing_a_mapping_registers_it_once(self, mock_urlopen):
+        """Re-adding a mapping renews its lease without a second cleanup entry."""
+        mock_urlopen.return_value.read.return_value = b"<ok/>"
+        mapper = self._create_discovered_mapper()
+        mapper.add_port_mapping(19900, "192.168.1.42")
+        mapper.add_port_mapping(19900, "192.168.1.42")
+        assert mapper._registered_mappings == [(19900, "UDP")]
+
+    @patch("dosctl.lib.upnp.urlopen")
     def test_add_port_mapping_failure(self, mock_urlopen):
         """Should return False on SOAP error and store the error."""
         mock_urlopen.side_effect = Exception("SOAP fault")

@@ -77,3 +77,29 @@ class TestSetGameCommand:
         with p1, p2:
             set_game_command("nope", None)
             assert load_play_config() == {}
+
+
+class TestScopedCommands:
+    def test_commands_are_kept_per_collection(self, tmp_path):
+        p1, p2, config_file, _ = _patch_files(tmp_path)
+        with p1, p2:
+            set_game_command("abc12345", "doom.exe", "tdc")
+            set_game_command("abc12345", "other.exe", "mine")
+            assert get_game_command("abc12345", "tdc") == "doom.exe"
+            assert get_game_command("abc12345", "mine") == "other.exe"
+        assert json.loads(config_file.read_text()) == {
+            "tdc:abc12345": "doom.exe", "mine:abc12345": "other.exe",
+        }
+
+    def test_legacy_unscoped_entry_is_read_as_fallback(self, tmp_path):
+        p1, p2, config_file, _ = _patch_files(tmp_path)
+        config_file.write_text(json.dumps({"abc12345": "doom.exe"}))
+        with p1, p2:
+            assert get_game_command("abc12345", "tdc") == "doom.exe"
+
+    def test_clearing_removes_scoped_and_legacy_entries(self, tmp_path):
+        p1, p2, config_file, _ = _patch_files(tmp_path)
+        config_file.write_text(json.dumps({"abc12345": "old.exe", "tdc:abc12345": "new.exe"}))
+        with p1, p2:
+            set_game_command("abc12345", None, "tdc")
+            assert get_game_command("abc12345", "tdc") is None

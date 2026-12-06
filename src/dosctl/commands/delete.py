@@ -15,22 +15,21 @@ def delete(collection, game_id):
     """
     Deletes an installed game.
     """
-    game_id = resolve_game_id(game_id)
+    scope = collection.scope
+    game_id = resolve_game_id(game_id, scope)
     game = collection.find_game(game_id)
 
     if not game:
-        click.echo(f"Error: No game with ID '{game_id}' found in the collection.", err=True)
-        return
+        raise click.ClickException(f"No game with ID '{game_id}' found in the collection.")
 
     game_name = game["name"]
     game_install_path = collection.installed_dir_for(INSTALLED_DIR) / game_id
 
     if not game_install_path.exists() or not game_install_path.is_dir():
-        click.echo(f"Error: Game with ID '{game_id}' is not installed.", err=True)
-        return
+        raise click.ClickException(f"Game with ID '{game_id}' is not installed.")
 
-    downloaded_zip = collection.downloads_dir_for(DOWNLOADS_DIR) / f"{game_name}.zip"
-    saved_command = get_game_command(game_id)
+    downloaded_zip = collection.archive_path(game_id, collection.downloads_dir_for(DOWNLOADS_DIR))
+    saved_command = get_game_command(game_id, scope)
 
     click.echo(f"You are about to delete the files for '{game_name}'.")
     click.echo(f"Installation: {game_install_path}")
@@ -50,13 +49,13 @@ def delete(collection, game_id):
             downloaded_zip.unlink()
             click.echo("✅ Successfully deleted downloaded archive.")
 
-        removed_aliases = remove_aliases_for_game_id(game_id)
+        removed_aliases = remove_aliases_for_game_id(game_id, scope)
         if removed_aliases:
             click.echo(f"✅ Removed aliases: {', '.join(removed_aliases)}")
 
         if saved_command is not None:
-            set_game_command(game_id, None)
+            set_game_command(game_id, None, scope)
             click.echo("✅ Removed saved launch command.")
 
-    except Exception as e:
-        click.echo(f"An error occurred during deletion: {e}", err=True)
+    except OSError as e:
+        raise click.ClickException(f"Deletion failed: {e}") from e

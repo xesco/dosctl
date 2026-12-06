@@ -187,7 +187,9 @@ class UPnPPortMapper:
 
             try:
                 self._soap_request("AddPortMapping", body)
-                self._registered_mappings.append((external_port, protocol))
+                # Re-adding renews the lease; register each mapping once.
+                if (external_port, protocol) not in self._registered_mappings:
+                    self._registered_mappings.append((external_port, protocol))
                 return True
             except Exception as exc:
                 last_error = exc

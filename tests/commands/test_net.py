@@ -1,5 +1,6 @@
 """Tests for the net command (IPX multiplayer networking)."""
 
+import subprocess
 from unittest.mock import MagicMock, patch
 
 from click.testing import CliRunner
@@ -330,7 +331,7 @@ class TestNetHostCommand:
         mock_install.side_effect = FileNotFoundError("Game not found")
 
         result = runner.invoke(cli, ["net", "host", "fake_id"])
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "Game not found" in result.output
 
 
@@ -1114,7 +1115,7 @@ class TestNetHostNoExec:
         result = runner.invoke(
             cli, ["net", "host", "abc12345", "--no-exec", "--configure"]
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 2
         assert "--no-exec cannot be used with --configure" in result.output
 
     @patch("dosctl.commands.net.is_dosbox_installed", return_value=True)
@@ -1129,5 +1130,56 @@ class TestNetHostNoExec:
         result = runner.invoke(
             cli, ["net", "host", "abc12345", "--no-exec", "setup.exe"]
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 2
         assert "--no-exec cannot be used with" in result.output
+
+
+class TestNetHostHoldsPortMapping:
+    """dosctl must stay alive while DOSBox runs, or atexit closes the UPnP port."""
+
+    def _invoke(self, tmp_path, args, mapper, process):
+        game_path = tmp_path / "game"
+        game_path.mkdir()
+        with patch("dosctl.commands.net.UPnPPortMapper", return_value=mapper), \
+             patch("dosctl.commands.net.get_public_ip", return_value="203.0.113.5"), \
+             patch("dosctl.commands.net.get_local_ip", return_value="192.168.1.100"), \
+             patch("dosctl.commands.net.get_dosbox_launcher") as launcher, \
+             patch("dosctl.commands.net.is_dosbox_installed", return_value=True), \
+             patch("dosctl.commands.net.install_game", return_value=({}, game_path)), \
+             patch("dosctl.commands.net.executable_exists", return_value=True), \
+             patch("dosctl.commands.net.get_or_prompt_command", return_value="GAME.EXE"), \
+             patch("dosctl.commands.net.set_game_command"), \
+             patch("dosctl.commands.net.get_game_command", return_value=None), \
+             patch("dosctl.lib.decorators.create_collection") as collection:
+            collection.return_value.scope = None
+            launcher.return_value.launch_game.return_value = process
+            return CliRunner().invoke(cli, ["net", "host", "abc12345", *args])
+
+    def _mapper(self):
+        mapper = MagicMock()
+        mapper.discover_gateway.return_value = True
+        mapper.add_port_mapping.return_value = True
+        mapper.get_external_ip.return_value = None
+        return mapper
+
+    def test_waits_for_dosbox_while_port_is_mapped(self, tmp_path):
+        process = MagicMock()
+        result = self._invoke(tmp_path, ["--internet"], self._mapper(), process)
+        assert result.exit_code == 0
+        process.wait.assert_called_once()
+        assert "Keeping UDP port 19900 open until DOSBox exits" in result.output
+
+    def test_renews_lease_while_waiting(self, tmp_path):
+        mapper = self._mapper()
+        process = MagicMock()
+        process.wait.side_effect = [subprocess.TimeoutExpired("dosbox", 1800), 0]
+        result = self._invoke(tmp_path, ["--internet"], mapper, process)
+        assert result.exit_code == 0
+        assert mapper.add_port_mapping.call_count == 2
+        mapper.add_port_mapping.assert_called_with(19900, "192.168.1.100")
+
+    def test_lan_host_does_not_wait(self, tmp_path):
+        process = MagicMock()
+        result = self._invoke(tmp_path, [], self._mapper(), process)
+        assert result.exit_code == 0
+        process.wait.assert_not_called()

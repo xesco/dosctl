@@ -1,6 +1,11 @@
+import zipfile
+
 import click
 
 from dosctl.config import DOWNLOADS_DIR, INSTALLED_DIR
+
+# What install_game raises for a missing game, a bad archive or a failed unzip.
+INSTALL_ERRORS = (OSError, ValueError, RuntimeError, zipfile.BadZipFile)
 
 
 def install_game(collection, game_id):

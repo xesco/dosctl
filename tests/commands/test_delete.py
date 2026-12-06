@@ -15,6 +15,7 @@ def _make_collection(game_id="abc12345", game_name="Doom"):
     mock.scope = None
     mock.installed_dir_for.side_effect = lambda base: base
     mock.downloads_dir_for.side_effect = lambda base: base
+    mock.archive_path.side_effect = lambda gid, d: d / f"{game_name}.zip"
     return mock
 
 

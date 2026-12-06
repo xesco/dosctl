@@ -28,3 +28,6 @@ Thumbs.db
 
 # Sample game archives for testing a local collection
 src/dosgames/
+
+# Local credentials
+s3.key

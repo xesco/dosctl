@@ -71,7 +71,7 @@ Every game in the catalog has an ID of 8 characters. `list` and `search` print t
 
 ## Commands
 
-This section describes what every command does, its flags and what it prints. Where a command takes `GAME_ID|ALIAS`, you can pass an alias instead of the ID (an alias is a name you give the game with `dosctl alias set`; see [`dosctl` alias](#dosctl-alias)). `dosctl --help` lists the commands, and `dosctl <command> --help` shows a command's flags.
+This section describes what every command does, its flags and what it prints. Where a command takes `GAME_ID|ALIAS`, you can pass an alias instead of the ID (an alias is a name you give the game with `dosctl alias set`; see [`dosctl` alias](#dosctl-alias)). `dosctl --help` lists the commands, and `dosctl <command> --help` shows a command's flags. A command that fails prints `Error: ...` to standard error and exits with status 1, or 2 for a wrong combination of flags or arguments.
 
 ### `dosctl list`
 
@@ -123,7 +123,7 @@ Installs the game when it is not installed, downloading it first when it comes f
 | The install directory holds one executable | That executable |
 | The install directory holds several executables | The executable you choose from the menu |
 
-`dosctl` saves the command that runs as the game's default, so a command given as COMMAND_PARTS becomes the default for later runs. Before DOSBox starts, `dosctl` checks that the first word of the command names a file in the install directory; when it does not, `dosctl` prints an error, removes the saved default and stops. Every `/` in the command becomes `\`, and when the first word is a path with a directory, DOSBox changes into that directory before running the file.
+`dosctl` saves the command that runs as the game's default, so a command given as COMMAND_PARTS becomes the default for later runs. Before it saves the command, `dosctl` checks that the first word names a file in the install directory. The check ignores case and, as DOS does, tries `.COM`, `.EXE` and `.BAT` when the word has no extension, so `doom` finds `DOOM.EXE`. When no file matches, `dosctl` prints an error, exits with status 1 and keeps the saved default; it removes the saved default only when the saved default is the command that failed. Every `/` in the command becomes `\`, and when the first word is a path with a directory, DOSBox changes into that directory before running the file.
 
 | Flag | What it does |
 |------|--------------|
@@ -196,7 +196,7 @@ dosctl delete 6d7c46fb
 ```
 You are about to delete the files for 'Star Control II (1992)(Accolade, Inc.) [Action, Strategy]'.
 Installation: /Users/xesco/.local/share/dosctl/installed/tdc/6d7c46fb
-Downloaded Archive: /Users/xesco/.local/share/dosctl/downloads/tdc/Star Control II (1992)(Accolade, Inc.) [Action, Strategy].zip
+Downloaded Archive: /Users/xesco/.local/share/dosctl/downloads/tdc/Star Control II (1992)(Accolade, Inc.) [Action, Strategy] [6d7c46fb].zip
 Are you sure you want to continue? [y/N]: y
 ✅ Successfully deleted installation directory.
 ✅ Successfully deleted downloaded archive.
@@ -204,13 +204,13 @@ Are you sure you want to continue? [y/N]: y
 
 ### `dosctl alias`
 
-Manages aliases. An alias is a name you give a game ID. Every command that takes `GAME_ID|ALIAS` (`play`, `inspect`, `info`, `delete`, `net host` and `net join`) accepts the alias in place of the ID. An alias starts with a lowercase letter or a digit and contains only lowercase letters, digits and hyphens. The three subcommands create, remove and list aliases.
+Manages aliases. An alias is a name you give a game ID. Every command that takes `GAME_ID|ALIAS` (`play`, `inspect`, `info`, `delete`, `net host` and `net join`) accepts the alias in place of the ID. An alias starts with a lowercase letter or a digit and contains only lowercase letters, digits and hyphens. An alias belongs to the collection in use when it was set: in another collection, using it prints an error that names its collection, and `delete` removes only the aliases of the collection in use. An alias set by a version of `dosctl` before this one belongs to every collection. The three subcommands create, remove and list aliases.
 
 | Subcommand | What it does |
 |------------|--------------|
 | `dosctl alias set <alias> <game-id>` | Creates the alias, or points an existing alias at the new ID; the ID must be in the catalog |
 | `dosctl alias remove <alias>` | Removes the alias, or prints an error when no such alias exists |
-| `dosctl alias list` | Prints every alias with its ID and game name, sorted by alias |
+| `dosctl alias list` | Prints every alias with its ID, game name and collection, sorted by alias |
 
 ```bash
 dosctl alias set tentacle 2c802b5e
@@ -248,7 +248,7 @@ Collections:
 
 Hosts a multiplayer game. IPX is the network protocol that DOS games with a network option use, and DOSBox emulates IPX over UDP: one player's DOSBox runs an IPX server and the other players' DOSBox instances connect to that server. `net host` installs the game and chooses the command as `play` does, starts DOSBox with an IPX server on a UDP port, and runs the command; DOSBox stays open after the game exits, so you can start the game again without connecting again. Choose IPX in the game's own multiplayer menu once it runs.
 
-By default `net host` serves your local network and prints your local IP address and the `net join` command for other players. With `--internet`, it prepares play over the internet: it asks your router by UPnP to forward the UDP port to your machine (UPnP failing prints a message and continues; a carrier-grade NAT address, common with Starlink, cannot work and another player has to host), finds your public IP address (from the router, or from `api.ipify.org` and `checkip.amazonaws.com`), and prints a discovery code of the form `WORD-NNNNN` that encodes the public IP address and the port, with a `-Pxxxx` suffix when the port is not 19900.
+By default `net host` serves your local network and prints your local IP address and the `net join` command for other players. With `--internet`, it prepares play over the internet: it asks your router by UPnP to forward the UDP port to your machine (UPnP failing prints a message and continues; a carrier-grade NAT address, common with Starlink, cannot work and another player has to host), finds your public IP address (from the router, or from `api.ipify.org` and `checkip.amazonaws.com`), and prints a discovery code of the form `WORD-NNNNN` that encodes the public IP address and the port, with a `-Pxxxx` suffix when the port is not 19900. When UPnP forwarded the port, `net host` prints `Keeping UDP port <port> open until DOSBox exits.` and keeps running while DOSBox does, renewing the forward every 30 minutes; when DOSBox exits (or you press Ctrl-C), it removes the forward and exits.
 
 | Flag | What it does |
 |------|--------------|
@@ -338,9 +338,9 @@ The config directory holds four files, each created when first needed:
 
 ```
 <config-dir>/
-  aliases.json       # Aliases, each with its game ID and game name
+  aliases.json       # Aliases, each with its game ID, game name and collection
   collections.json   # The collections added with `col add`, and the name of the one in use
-  play_config.json   # The saved default command of each game
+  play_config.json   # The saved default command of each game, per collection
   ipx.conf           # A DOSBox config that turns IPX on, written for `net host` and `net join'
 ```
 
@@ -350,7 +350,7 @@ The data directory holds the catalogs, the downloaded archives and the installed
 <data-dir>/
   collections/
     <collection>/games.txt   # The catalog; collections/ holds tdc's directly
-  downloads/<collection>/    # A collection's downloads: tdc, or an added collection
+  downloads/<collection>/    # A collection's downloads, each named '<name> [<game-id>].zip'
   installed/<collection>/<game-id>/   # The unpacked archive; dosbox.conf is optional
 ```
 

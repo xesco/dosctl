@@ -7,6 +7,17 @@ from typing import Optional
 
 from .platform import PlatformBase, get_platform
 
+DOSBOX_NOT_FOUND_HELP = """'dosbox' command not found in your PATH.
+
+Please install DOSBox. We recommend DOSBox Staging for the best experience.
+
+To install with Homebrew on macOS:
+  brew install dosbox           # For standard DOSBox
+  brew install dosbox-staging   # For DOSBox Staging (recommended)
+
+If you install DOSBox Staging, you may need to create a symlink so `dosctl` can find it:
+  ln -s "$(brew --prefix dosbox-staging)/bin/dosbox-staging" ~/.local/bin/dosbox"""
+
 
 class DOSBoxLauncher(ABC):
     """Abstract base class for DOSBox launchers."""
@@ -22,8 +33,8 @@ class DOSBoxLauncher(ABC):
     @abstractmethod
     def launch_game(
         self, game_path: Path, command: Optional[str] = None, **options
-    ) -> None:
-        """Launch a game with DOSBox."""
+    ) -> subprocess.Popen:
+        """Launch a game with DOSBox; returns the running DOSBox process."""
         pass
 
     def get_executable(self) -> str:
@@ -43,8 +54,8 @@ class StandardDOSBoxLauncher(DOSBoxLauncher):
 
     def launch_game(
         self, game_path: Path, command: Optional[str] = None, **options
-    ) -> None:
-        """Launch a game with standard DOSBox.
+    ) -> subprocess.Popen:
+        """Launch a game with standard DOSBox and return the process without waiting.
 
         Options:
             floppy (bool): Also mount game directory as A: drive.
@@ -133,7 +144,7 @@ class StandardDOSBoxLauncher(DOSBoxLauncher):
         # Launch DOSBox
         # Windows-specific: prevent a visible console window
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        subprocess.Popen(
+        return subprocess.Popen(
             cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

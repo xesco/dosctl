@@ -1,3 +1,5 @@
+import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -8,6 +10,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import click
+import requests
+from tqdm import tqdm
 
 # Compression methods zipfile can read: stored, deflate, bzip2 and lzma.
 _PYTHON_ZIP_METHODS = {
@@ -103,16 +107,26 @@ class CatalogCollection(BaseCollection):
         self._ensure_index()
         return self._games_index.get(game_id)
 
-    def unzip_game(self, game_id: str, download_path: Path, install_path: Path) -> None:
-        """
-        Unzips a downloaded game to a specified installation directory.
+    def archive_path(self, game_id: str, downloads_dir: Path) -> Path:
+        """Where the game's downloaded archive lives: '<name> [<id>].zip', unique per game.
+
+        A legacy '<name>.zip' from older versions is still used when no other game shares the name.
         """
         game = self.find_game(game_id)
         if not game:
             raise FileNotFoundError(f"Game with ID '{game_id}' not found.")
+        path = Path(downloads_dir) / f"{game['name']} [{game_id}].zip"
+        legacy = Path(downloads_dir) / f"{game['name']}.zip"
+        if not path.exists() and legacy.exists():
+            if sum(1 for g in self._games_data if g["name"] == game["name"]) == 1:
+                return legacy
+        return path
 
-        zip_filename = game["name"] + ".zip"
-        zip_filepath = download_path / zip_filename
+    def unzip_game(self, game_id: str, download_path: Path, install_path: Path) -> None:
+        """
+        Unzips a downloaded game to a specified installation directory.
+        """
+        zip_filepath = self.archive_path(game_id, download_path)
 
         if not zip_filepath.exists():
             raise FileNotFoundError(f"Downloaded game zip not found at '{zip_filepath}'")
@@ -200,3 +214,110 @@ class CatalogCollection(BaseCollection):
             raise ValueError(f"Archive contains an unsafe path: '{member_name}'")
 
         return install_root.joinpath(*member_path.parts)
+
+
+class RemoteCatalogCollection(CatalogCollection):
+    """
+    A catalog fetched over HTTP: the game list is cached in games.txt and
+    archives are downloaded into the downloads directory.
+    Subclasses fetch the list and build download URLs.
+    """
+
+    REQUEST_HEADERS = {"User-Agent": "Mozilla/5.0"}
+
+    @property
+    def cache_file(self) -> Path:
+        return self.cache_dir / "games.txt"
+
+    @abstractmethod
+    def _fetch_paths(self) -> List[str]:
+        """Returns the archive path of every game in the source."""
+
+    @abstractmethod
+    def get_download_url(self, game_id: str) -> Optional[str]:
+        """Returns the archive URL for the game, or None when the ID is unknown."""
+
+    def ensure_cache_is_present(self, force_refresh: bool = False) -> None:
+        """Fetches the game list when the cache is missing or a refresh is forced."""
+        if force_refresh or not self.cache_file.exists():
+            click.echo(f"Downloading game list from {self.source}...")
+            try:
+                paths = self._fetch_paths()
+            except requests.exceptions.RequestException as e:
+                raise click.ClickException(f"Could not list games from {self.source}: {e}") from e
+            self._write_games_cache(paths)
+            click.echo("✅ Game list refreshed successfully.")
+
+    def _write_games_cache(self, paths: List[str]) -> None:
+        """Writes games.txt atomically, one line per archive: id<TAB>name<TAB>year<TAB>path."""
+        tmp_file = self.cache_file.with_name(self.cache_file.name + ".tmp")
+        with open(tmp_file, "w", encoding="utf-8") as f:
+            for full_path in paths:
+                parsed = self._parse_filename(Path(full_path).name)
+                game_id = hashlib.sha1(full_path.encode()).hexdigest()[:8]
+                f.write(f"{game_id}\t{parsed['name']}\t{parsed['year'] or ''}\t{full_path}\n")
+        os.replace(tmp_file, self.cache_file)
+
+    def _populate_games_data(self) -> None:
+        if not self.cache_file.exists():
+            return
+
+        self._games_data = []
+        self._games_index = {}
+        with open(self.cache_file, encoding="utf-8") as f:
+            for line in f:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) != 4:
+                    continue
+                game_id, name, year, full_path = parts
+                self._games_data.append({
+                    "id": game_id,
+                    "name": name,
+                    "year": year or None,
+                    "full_path": full_path,
+                })
+
+    def download_game(self, game_id: str, destination: str, force: bool = False) -> Optional[Path]:
+        """Downloads the archive via a .part file; returns its path, or None after an error."""
+        download_url = self.get_download_url(game_id)
+        if not download_url:
+            raise FileNotFoundError(f"Game with ID '{game_id}' not found.")
+
+        destination_path = Path(destination)
+        destination_path.mkdir(parents=True, exist_ok=True)
+        local_zip_path = self.archive_path(game_id, destination_path)
+        filename = local_zip_path.name
+
+        if local_zip_path.exists() and not force:
+            click.echo(f"'{filename}' already exists in '{destination_path}'. Use --force to overwrite.")
+            return local_zip_path
+
+        part_path = local_zip_path.with_name(filename + ".part")
+        try:
+            with requests.get(
+                download_url, headers=self.REQUEST_HEADERS, stream=True, timeout=30
+            ) as r:
+                r.raise_for_status()
+                total_size = int(r.headers.get("content-length", 0))
+                bytes_written = 0
+                with tqdm.wrapattr(open(part_path, "wb"), "write", miniters=1,
+                                   total=total_size, desc=f"Downloading '{filename}'") as fout:
+                    for chunk in r.iter_content(chunk_size=8192):
+                        fout.write(chunk)
+                        bytes_written += len(chunk)
+
+            # A dropped connection can end the stream early; reject the truncated zip.
+            if total_size and bytes_written < total_size:
+                raise OSError(f"incomplete download: expected {total_size} bytes, got {bytes_written}")
+
+            os.replace(part_path, local_zip_path)
+            click.echo(f"Successfully downloaded '{filename}'")
+        except (requests.exceptions.RequestException, OSError) as e:
+            click.echo(f"\nError downloading '{filename}': {e}", err=True)
+            part_path.unlink(missing_ok=True)
+            return None
+        except BaseException:
+            part_path.unlink(missing_ok=True)
+            raise
+
+        return local_zip_path

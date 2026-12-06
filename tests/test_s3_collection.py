@@ -221,9 +221,11 @@ class TestLookupAndDownload:
                 "https://dosgames.s3.amazonaws.com/"
                 "1993/Doom%20%281993%29%28id%20Software%29.zip"
             )
-            expected_path = downloads_dir / "Doom (1993)(id Software).zip"
+            game_id = _expected_id("1993/Doom (1993)(id Software).zip")
+            expected_path = downloads_dir / f"Doom (1993)(id Software) [{game_id}].zip"
             assert result == expected_path
             assert expected_path.read_bytes() == b"doom 6"
+            assert sorted(p.name for p in downloads_dir.iterdir()) == [expected_path.name]
 
     def test_download_game_unknown_id(self):
         with tempfile.TemporaryDirectory() as cache_dir:
@@ -265,7 +267,37 @@ class TestLookupAndDownload:
                     _expected_id("1993/Doom (1993)(id Software).zip"), str(downloads_dir))
 
             assert result is None
-            assert not (downloads_dir / "Doom (1993)(id Software).zip").exists()
+            assert list(downloads_dir.iterdir()) == []
+
+
+class TestArchivePath:
+    GAMES = [
+        {"id": "aaaa1111", "name": "Doom", "year": None, "full_path": "a/Doom.zip"},
+        {"id": "bbbb2222", "name": "Doom", "year": None, "full_path": "b/Doom.zip"},
+        {"id": "cccc3333", "name": "Keen", "year": None, "full_path": "Keen.zip"},
+    ]
+
+    def _collection(self, cache_dir):
+        collection = S3Collection("s3://dosgames", cache_dir)
+        collection._games_data = [dict(g) for g in self.GAMES]
+        return collection
+
+    def test_same_file_name_in_two_prefixes_gets_two_archives(self, tmp_path):
+        collection = self._collection(str(tmp_path / "cache"))
+        a = collection.archive_path("aaaa1111", tmp_path)
+        b = collection.archive_path("bbbb2222", tmp_path)
+        assert a != b
+        assert a.name == "Doom [aaaa1111].zip"
+
+    def test_legacy_archive_reused_when_name_is_unique(self, tmp_path):
+        collection = self._collection(str(tmp_path / "cache"))
+        (tmp_path / "Keen.zip").write_bytes(b"old")
+        assert collection.archive_path("cccc3333", tmp_path) == tmp_path / "Keen.zip"
+
+    def test_legacy_archive_ignored_when_name_is_shared(self, tmp_path):
+        collection = self._collection(str(tmp_path / "cache"))
+        (tmp_path / "Doom.zip").write_bytes(b"old")
+        assert collection.archive_path("bbbb2222", tmp_path).name == "Doom [bbbb2222].zip"
 
 
 class TestUnzip:

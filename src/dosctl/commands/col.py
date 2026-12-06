@@ -56,15 +56,13 @@ def col_add(name, source, collection_type):
     if collection_type == "local_file":
         directory = Path(source).expanduser()
         if not directory.is_dir():
-            click.echo(f"Error: Directory '{directory}' not found.", err=True)
-            return
+            raise click.ClickException(f"Directory '{directory}' not found.")
         source = str(directory.resolve())
 
     try:
         add_collection(name, collection_type, source)
     except ValueError as e:
-        click.echo(f"Error: {e}", err=True)
-        return
+        raise click.ClickException(str(e)) from e
 
     click.echo(f"Collection '{name}' ({collection_type}) added: {source}")
     click.echo(f"Use 'dosctl col use {name}' to switch to it.")
@@ -77,8 +75,7 @@ def col_use(name):
     try:
         set_active(name)
     except KeyError:
-        click.echo(f"Error: No collection '{name}' found.", err=True)
-        return
+        raise click.ClickException(f"No collection '{name}' found.") from None
     click.echo(f"Now using collection '{name}'.")
 
 
@@ -107,11 +104,9 @@ def col_remove(name):
     try:
         was_active = remove_collection(name)
     except ValueError as e:
-        click.echo(f"Error: {e}", err=True)
-        return
+        raise click.ClickException(str(e)) from e
     except KeyError:
-        click.echo(f"Error: No collection '{name}' found.", err=True)
-        return
+        raise click.ClickException(f"No collection '{name}' found.") from None
 
     shutil.rmtree(cache_dir_for(name), ignore_errors=True)
     click.echo(f"Collection '{name}' removed.")
