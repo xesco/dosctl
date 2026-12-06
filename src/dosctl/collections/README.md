@@ -156,7 +156,7 @@ Adding a collection from an Internet Archive page that lists zip archives takes 
 
 3. Select the collection with `dosctl col add <name> --type <key> <url>` and `dosctl col use <name>`, or with the environment variables (both under [How dosctl uses a collection](#how-dosctl-uses-a-collection)). To make it the built-in instead, change `BUILTIN` in `src/dosctl/lib/collections_store.py` and `TDC_RELEASE_14_SOURCE` in `src/dosctl/config.py`.
 
-4. Run the tests of this package with `uv run pytest tests/test_collections.py tests/test_local_file.py tests/test_s3_collection.py`.
+4. Run the tests of this package with `uv run pytest tests/test_collections.py tests/test_local_file.py tests/test_s3_collection.py tests/test_collections_store.py tests/test_scoping.py tests/collections/test_factory.py`.
 
 ## Adding a collection of another kind
 
