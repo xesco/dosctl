@@ -1,270 +1,179 @@
 # dosctl
 
-`dosctl` is a command-line tool that plays DOS games in DOSBox: type an ID or an alias, and the game runs — no archive hunting, no manual unzip, no DOSBox setup. Its catalog (the list of games it can play) comes either from the [Total DOS Collection Release 14](https://archive.org/details/Total_DOS_Collection_Release_14) on the Internet Archive, which holds over 20,000 entries, or from your own sources: a directory of zip archives, or an S3-compatible bucket (see [Where the games come from](#where-the-games-come-from)). When you play a game for the first time, `dosctl` unpacks it, downloading it first when it comes from the Internet Archive or a bucket, and starts it in DOSBox with the game's directory as drive C:. This page is for a person who wants to play those games from a terminal on Linux, macOS or Windows. It shows how to install `dosctl` and play your first game, then describes every command with its flags and output and every file `dosctl` writes.
+[![PyPI](https://img.shields.io/pypi/v/dosctl)](https://pypi.org/project/dosctl/)
+[![Python](https://img.shields.io/pypi/pyversions/dosctl)](https://pypi.org/project/dosctl/)
+[![Release](https://img.shields.io/github/actions/workflow/status/xesco/dosctl/semantic-release.yml?label=release)](https://github.com/xesco/dosctl/actions/workflows/semantic-release.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**A command-line manager and launcher for DOS games via DOSBox.**
+
+Type a game ID or alias and `dosctl` downloads, unpacks, and launches it in DOSBox — no archive hunting, manual unzipping, or mount scripts. Browse the built-in 20,000+ entry [Total DOS Collection Release 14](https://archive.org/details/Total_DOS_Collection_Release_14) catalog on the Internet Archive, or plug in your own local folders and S3-compatible buckets.
 
 ![dosctl Screenshot](dosctl-screenshot.png)
 
+## Features
+
+- **Zero-friction launching:** Automatically downloads, safely extracts (including legacy PKZIP Implode archives via `unzip`), mounts drive `C:`, and remembers your chosen executable per game.
+- **Multiple game sources:** Uses Total DOS Collection Release 14 by default, plus custom **local directories** of `.zip` archives and public **S3-compatible buckets** (AWS S3, MinIO, Backblaze B2, DigitalOcean Spaces, Wasabi).
+- **Memorable aliases:** Give any game a short name (`dosctl alias set tentacle 2c802b5e`) scoped to its collection.
+- **Built-in IPX multiplayer:** Host or join DOSBox IPX games over LAN or the internet, complete with automatic UPnP port forwarding and shareable discovery codes like `DOOM-3KF8A`.
+- **Power-user controls:** Floppy installer mode (`--floppy`), debug shell (`--no-exec`), per-game `dosbox.conf` overrides, and regex catalog search.
+- **Cross-platform:** Supports Linux, macOS, and Windows (experimental).
+
 ## Installation
 
-`dosctl` needs Python 3.8 or newer and DOSBox. `dosctl` runs the first DOSBox program it finds in the order of the table below. Linux and macOS are the primary platforms, and Windows support is experimental. Some archives from the early 1990s use a compression method (PKZIP Implode) that Python cannot read; `dosctl` unpacks those with the `unzip` command, which macOS includes and Linux package managers provide.
+### Requirements
 
-| Platform | DOSBox programs `dosctl` looks for, in order |
-|----------|-------------------------------------------|
-| Linux, macOS | `dosbox-staging` on your PATH, then `dosbox` on your PATH |
-| Windows | `dosbox.exe` or `dosbox` on your PATH, then `C:\Program Files\DOSBox\dosbox.exe`, then `C:\Program Files (x86)\DOSBox\dosbox.exe` |
+- **Python 3.8+**
+- **DOSBox** (`dosbox-staging` is recommended and preferred automatically on Linux and macOS)
+- **`unzip`** *(optional)* — needed only for early-1990s archives compressed with PKZIP Implode, which Python's `zipfile` module cannot read (pre-installed on macOS; available via your package manager on Linux)
 
-Install DOSBox with your package manager, then install `dosctl` from PyPI with pip:
-
-```bash
-brew install dosbox          # macOS: DOSBox
-sudo apt install dosbox      # Ubuntu/Debian: DOSBox
-pip install dosctl           # Every platform: dosctl
-```
-
-uv or pipx installs `dosctl` in an environment of its own. pip can also install `dosctl` directly from the GitHub repository instead of the released package:
+### 1. Install DOSBox
 
 ```bash
-uv tool install dosctl       # or: pipx install dosctl
-pip install git+ssh://git@github.com/xesco/dosctl.git
+# macOS (Homebrew)
+brew install dosbox-staging   # Recommended (or: brew install dosbox)
+
+# Ubuntu / Debian
+sudo apt install dosbox
 ```
 
-## Getting started
+<details>
+<summary>How <code>dosctl</code> locates DOSBox</summary>
 
-Every game in the catalog has an ID of 8 characters. `list` and `search` print the ID in square brackets before the year and the name, and the other commands take the ID as their first argument.
+`dosctl` uses the first binary it finds in this order:
 
-1. List the games. The first command that needs the catalog downloads it and saves it in a local file, so later commands read the file:
+| Platform | Lookup order |
+|---|---|
+| **Linux, macOS** | `dosbox-staging` on `PATH`, then `dosbox` on `PATH` |
+| **Windows** | `dosbox.exe` or `dosbox` on `PATH`, then `C:\Program Files\DOSBox\dosbox.exe`, then `C:\Program Files (x86)\DOSBox\dosbox.exe` |
 
-    ``bash
-    `dosctl` list
-    ``
-    ``
-    Available Games:
-      [07e881d4] (1988) $100,000 Pyramid, The (1988)(Box Office) [Trivia]
-      [0b82bc4c] (1988) $100,000 Pyramid, The v1.3 (1988)(Box Office) [Trivia][!]
-      ...
-    ``
+</details>
 
-2. Search the catalog by name:
-
-    ``bash
-    `dosctl` search "Dune" --sort-by year
-    ``
-    ``
-    Found 33 game(s):
-      [8ecb16c9] (1992) Dune (1992)(Virgin Games, Inc.) [Adventure, Strategy]
-      [2e6d8d60] (1992) Dune (Es) (1992)(Virgin Games, Ltd.) [Adventure, Strategy]
-      ...
-    ``
-
-3. Play a game by its ID. `play` downloads the game's zip archive, unpacks it into an install directory (the game is then *installed*) and starts DOSBox. When the install directory holds one executable (a file whose name ends in `.exe`, `.com` or `.bat`), `dosctl` runs that file. When the directory holds several, `dosctl` lists them and asks you to choose one, saves the choice as the game's default command, and runs it without asking from then on.
-
-    ``bash
-    `dosctl` play 2c802b5e
-    ``
-    ``
-    Please choose one of the following to run:
-      1: DOTT.EXE
-      2: TENTACLE.EXE
-    Select a file to execute: 2
-    Starting 'TENTACLE.EXE' with DOSBox...
-    ``
-
-## Commands
-
-This section describes what every command does, its flags and what it prints. Where a command takes `GAME_ID|ALIAS`, you can pass an alias instead of the ID (an alias is a name you give the game with `dosctl alias set`; see [`dosctl` alias](#dosctl-alias)). `dosctl --help` lists the commands, and `dosctl <command> --help` shows a command's flags. A command that fails prints `Error: ...` to standard error and exits with status 1, or 2 for a wrong combination of flags or arguments.
-
-### `dosctl list`
-
-Prints every game in the catalog, one per line: the ID in square brackets, the year in parentheses, then the name. `list` sorts the games by name unless you pass `--sort-by year`. A game is *installed* when its install directory exists.
-
-| Flag | What it does |
-|------|--------------|
-| `-s, --sort-by [name\|year]` | Sort by name (the default) or by year |
-| `-i, --installed` | Print only the installed games |
+### 2. Install `dosctl`
 
 ```bash
-dosctl list --installed
+# Recommended: isolated tool install
+uv tool install dosctl
+# or: pipx install dosctl
+
+# Standard pip install
+pip install dosctl
 ```
+
+To install the latest development version directly from GitHub:
+
+```bash
+pip install git+https://github.com/xesco/dosctl.git
 ```
-Available Games:
-  [28937ecb] (1992) Indiana Jones and the Fate of Atlantis- The Action Game (1992)(LucasArts) [Action, Adventure]
+
+## Quick Start
+
+Every game in a catalog has an 8-character ID shown in square brackets.
+
+```bash
+# 1. Search the catalog (downloads the catalog automatically on first run)
+dosctl search "Day of the Tentacle"
+```
+```text
+Found 4 game(s):
   [2c802b5e] (1993) Maniac Mansion- Day of the Tentacle v1.5 (1993)(LucasArts Entertainment Company LLC) [Adventure]
   ...
 ```
 
-### `dosctl search [QUERY]`
-
-Prints the games whose names match QUERY, in the same format as `list`. QUERY is a regular expression that matches anywhere in the name, so `Dune` also matches `Prairie Dunes`. `search` ignores case unless you pass `--case-sensitive`. You can omit QUERY when you pass `--year`. Without QUERY and without `--year`, `search` prints an error.
-
-| Flag | What it does |
-|------|--------------|
-| `-y, --year <year>` | Keep only the games released in that year |
-| `-c, --case-sensitive` | Match the case of QUERY |
-| `-s, --sort-by [name\|year]` | Sort by name (the default) or by year |
+```bash
+# 2. Play by ID — downloads, unpacks, prompts for an executable if there are several, and saves your choice
+dosctl play 2c802b5e
+```
+```text
+Please choose one of the following to run:
+  1: DOTT.EXE
+  2: TENTACLE.EXE
+Select a file to execute: 2
+Starting 'TENTACLE.EXE' with DOSBox...
+```
 
 ```bash
-dosctl search "^Dune II" --year 1992
-```
-```
-Found 19 game(s):
-  [ad01554f] (1992) Dune II- The Battle for Arrakis v1.07 (Fr)(En)(De) (1992)(Virgin Games, Inc.) [Strategy]
-  ...
-```
-
-### `dosctl play GAME_ID|ALIAS [COMMAND_PARTS]...`
-
-Installs the game when it is not installed, downloading it first when it comes from the Internet Archive. It then starts DOSBox with the install directory as drive C:, runs one command inside DOSBox and closes DOSBox when that command ends. COMMAND_PARTS are the words after the ID, joined by spaces into the command, and they are optional. `dosctl` chooses the command by the first rule below that applies.
-
-| When | Command that runs |
-|------|-------------------|
-| `--configure` is given | The executable you choose from a menu of every executable in the install directory |
-| COMMAND_PARTS are given | COMMAND_PARTS, as one command |
-| A default command is saved | The default command |
-| The install directory holds one executable | That executable |
-| The install directory holds several executables | The executable you choose from the menu |
-
-`dosctl` saves the command that runs as the game's default, so a command given as COMMAND_PARTS becomes the default for later runs. Before it saves the command, `dosctl` checks that the first word names a file in the install directory. The check ignores case and, as DOS does, tries `.COM`, `.EXE` and `.BAT` when the word has no extension, so `doom` finds `DOOM.EXE`. When no file matches, `dosctl` prints an error, exits with status 1 and keeps the saved default; it removes the saved default only when the saved default is the command that failed. Every `/` in the command becomes `\`, and when the first word is a path with a directory, DOSBox changes into that directory before running the file.
-
-| Flag | What it does |
-|------|--------------|
-| `-c, --configure` | Show the menu of executables even when a default is saved or only one executable exists; the choice becomes the new default |
-| `-a, --floppy` | Also mount the install directory as drive A: and start DOSBox there, for installers that read floppy disks; the command is not saved as the default |
-| `-n, --no-exec` | Open DOSBox at the `C:\>` prompt (or `A:\>` with `-a`) and run nothing; cannot be combined with `--configure` or COMMAND_PARTS |
-
-```bash
-dosctl play 2c802b5e                       # Run the saved default command
-dosctl play 2c802b5e --configure           # Choose the executable again
-dosctl play 2c802b5e DOTT.EXE              # Run DOTT.EXE and make it the default
-dosctl play 2c802b5e -- TENTACLE.EXE -x    # Pass arguments that start with a dash
-dosctl play d44bf6dc INSTALL.EXE -a        # Run a floppy installer with A: mounted
-dosctl play 2c802b5e --no-exec             # Open DOSBox at the C:\> prompt
-```
-
-The `--` after the ID stops `dosctl` from reading the arguments that follow as its own flags. Some games in the catalog are floppy disk images with an installer that copies the game from drive A: to drive C.: run the installer with `-a`, then run the installed game by the path the installer created, which `inspect -e` shows.
-
-When a file named `dosbox.conf` exists in the install directory, `play`, `net host` and `net join` pass it to DOSBox with `-conf` to set cycles, memory, sound and other DOSBox options for that game alone.
-
-### `dosctl inspect GAME_ID|ALIAS`
-
-Prints the install directory of an installed game, then every file in it at any depth, one per line and sorted. Each file is printed as a path relative to the install directory. With `-e, --executables`, `inspect` prints only the executables. When the game is not installed, `inspect` prints an error.
-
-```bash
-dosctl inspect -e 2c802b5e
-```
-```
-Inspecting files for 'Maniac Mansion- Day of the Tentacle v1.5 (1993)(LucasArts Entertainment Company LLC) [Adventure]' (ID: 2c802b5e)
-Location: /Users/xesco/.local/share/dosctl/installed/tdc/2c802b5e
-----------------------------------------
-Executable files:
-  DOTT.EXE
-  TENTACLE.EXE
-```
-
-### `dosctl info GAME_ID|ALIAS`
-
-Prints the game's catalog entry and its state on your machine, one field per line. The Year line shows `----` when the catalog has no year for the game. The Alias, Archive, Path and Command lines appear only in some cases. The table gives each line and when `info` prints it.
-
-| Line | Shown when |
-|------|------------|
-| `Name`, `ID`, `Year` | Always |
-| `Alias` | An alias points to the game |
-| `Status` | Always: `Not downloaded`, `Downloaded` (the archive exists) or `Installed` (the install directory exists) |
-| `Archive` | Status is `Downloaded`; the archive's path |
-| `Path` | Status is `Installed`; the install directory |
-| `Command` | A default command is saved |
-
-```bash
-dosctl info tentacle
-```
-```
-Name:    Maniac Mansion- Day of the Tentacle v1.5 (1993)(LucasArts Entertainment Company LLC) [Adventure]
-ID:      2c802b5e
-Year:    1993
-Alias:   tentacle
-Status:  Installed
-Path:    /Users/xesco/.local/share/dosctl/installed/tdc/2c802b5e
-Command: TENTACLE.EXE
-```
-
-### `dosctl delete GAME_ID|ALIAS`
-
-Removes an installed game from your machine after you confirm. `delete` prints the paths it will remove, asks `Are you sure you want to continue? [y/N]`, then removes the install directory, the downloaded archive, every alias that points to the game and the game's saved default command. When you answer `n` (the default), `delete` prints `Deletion cancelled.` and removes nothing. When the game is not installed, `delete` prints an error.
-
-```bash
-dosctl delete 6d7c46fb
-```
-```
-You are about to delete the files for 'Star Control II (1992)(Accolade, Inc.) [Action, Strategy]'.
-Installation: /Users/xesco/.local/share/dosctl/installed/tdc/6d7c46fb
-Downloaded Archive: /Users/xesco/.local/share/dosctl/downloads/tdc/Star Control II (1992)(Accolade, Inc.) [Action, Strategy] [6d7c46fb].zip
-Are you sure you want to continue? [y/N]: y
-✅ Successfully deleted installation directory.
-✅ Successfully deleted downloaded archive.
-```
-
-### `dosctl alias`
-
-Manages aliases. An alias is a name you give a game ID. Every command that takes `GAME_ID|ALIAS` (`play`, `inspect`, `info`, `delete`, `net host` and `net join`) accepts the alias in place of the ID. An alias starts with a lowercase letter or a digit and contains only lowercase letters, digits and hyphens. An alias belongs to the collection in use when it was set: in another collection, using it prints an error that names its collection, and `delete` removes only the aliases of the collection in use. An alias set by a version of `dosctl` before this one belongs to every collection. The three subcommands create, remove and list aliases.
-
-| Subcommand | What it does |
-|------------|--------------|
-| `dosctl alias set <alias> <game-id>` | Creates the alias, or points an existing alias at the new ID; the ID must be in the catalog |
-| `dosctl alias remove <alias>` | Removes the alias, or prints an error when no such alias exists |
-| `dosctl alias list` | Prints every alias with its ID, game name and collection, sorted by alias |
-
-```bash
+# 3. Give it an alias so you never have to remember the ID
 dosctl alias set tentacle 2c802b5e
-dosctl play tentacle                       # Same as: dosctl play 2c802b5e
-```
-```
-Alias 'tentacle' → '2c802b5e' (Maniac Mansion- Day of the Tentacle v1.5 (1993)(LucasArts Entertainment Company LLC) [Adventure]) saved.
+dosctl play tentacle
 ```
 
-### `dosctl col`
+## Collections
 
-Manages collections. A collection is a place `dosctl` reads games from. The built-in collection `tdc` is the Total DOS Collection Release 14 on the Internet Archive. A collection you add is a directory of zip archives on your machine (see [Where the games come from](#where-the-games-come-from)) or another Internet Archive page. One collection is in use at a time. Every command that needs a game or the catalog reads that one. A collection name starts with a lowercase letter or a digit and contains only lowercase letters, digits and hyphens. The four subcommands add, use, list and remove collections.
+A **collection** is a catalog source `dosctl` reads games from. Only one collection is active at a time, and each collection gets its own scoped `downloads/<collection>/` and `installed/<collection>/` directories so IDs never collide.
 
-| Subcommand | What it does |
-|------------|--------------|
-| `dosctl col add <name> <source> [-t, --type <type>]` | Adds a collection; `<source>` is a directory, a URL, or an S3 bucket URI, and `--type` is `local_file` (the default for a directory), `tdc_release_14` (the default for a URL) or `s3` (the default for an `s3://` or `s3+http(s)://` URI). Prints an error when the directory does not exist or the name is taken or invalid |
-| `dosctl col use <name>` | Makes the collection the one in use |
-| `dosctl col list` | Prints every collection with its type and source, `*` marking the one in use |
-| `dosctl col remove <name>` | Removes the collection and its catalog; installed games stay. Switches back to `tdc` when the removed one was in use; `tdc` itself cannot be removed |
+| Type | Source format | Behavior |
+|---|---|---|
+| `tdc_release_14` | `https://...` (Internet Archive page) | Built-in `tdc` collection; caches catalog in `games.txt` and downloads archives on demand |
+| `local_file` | `/path/to/zips` | Scans `.zip` files recursively on every run; unpacks in place (nothing copied to `downloads/`, `delete` never touches your source files) |
+| `s3` | `s3://bucket[/prefix]` or `s3+https://host[:port]/bucket[/prefix]` | Anonymous `ListObjectsV2` over HTTP(S) for public AWS S3, MinIO, Backblaze B2, DigitalOcean Spaces, or Wasabi buckets |
+
+### Managing collections
 
 ```bash
-dosctl col add -t local_file mine ~/src/dosctl/src/dosgames
+# Add a local folder of zip archives (type is auto-detected from the source)
+dosctl col add mine ~/dos-games
+
+# Or add an S3-compatible bucket
+dosctl col add aws-mirror s3://my-bucket/dosgames
+dosctl col add minio s3+https://minio.example.com:9000/games
+
+# Switch to a collection and list all collections
 dosctl col use mine
 dosctl col list
 ```
-```
-Collection 'mine' (local_file) added: /Users/xesco/src/dosctl/src/dosgames
-Use 'dosctl col use mine' to switch to it.
-Now using collection 'mine'.
+```text
 Collections:
-* mine  local_file      /Users/xesco/src/dosctl/src/dosgames
+  tdc         tdc_release_14  https://ia800906.us.archive.org/view_archive.php?archive=/4/items/Total_DOS_Collection_Release_14/TDC_Release_14.zip
+* mine        local_file      /home/user/dos-games
+  aws-mirror  s3              s3://my-bucket/dosgames
+  minio       s3              s3+https://minio.example.com:9000/games
 ```
 
-### `dosctl net host GAME_ID|ALIAS [COMMAND_PARTS]...`
+For local directories, `dosctl` treats every `.zip` file (at any depth) as a game: the filename without `.zip` becomes the name, the first four digits in parentheses become the year, and the first 8 characters of the SHA-1 hash of the relative path become the game ID.
 
-Hosts a multiplayer game. IPX is the network protocol that DOS games with a network option use, and DOSBox emulates IPX over UDP: one player's DOSBox runs an IPX server and the other players' DOSBox instances connect to that server. `net host` installs the game and chooses the command as `play` does, starts DOSBox with an IPX server on a UDP port, and runs the command; DOSBox stays open after the game exits, so you can start the game again without connecting again. Choose IPX in the game's own multiplayer menu once it runs.
+### Temporary overrides with environment variables
 
-By default `net host` serves your local network and prints your local IP address and the `net join` command for other players. With `--internet`, it prepares play over the internet: it asks your router by UPnP to forward the UDP port to your machine (UPnP failing prints a message and continues; a carrier-grade NAT address, common with Starlink, cannot work and another player has to host), finds your public IP address (from the router, or from `api.ipify.org` and `checkip.amazonaws.com`), and prints a discovery code of the form `WORD-NNNNN` that encodes the public IP address and the port, with a `-Pxxxx` suffix when the port is not 19900. When UPnP forwarded the port, `net host` prints `Keeping UDP port <port> open until DOSBox exits.` and keeps running while DOSBox does, renewing the forward every 30 minutes; when DOSBox exits (or you press Ctrl-C), it removes the forward and exits.
+Set these variables to use a collection for a single shell session without adding it (they take precedence over the active collection, and `dosctl col list` notes when an override is active):
 
-| Flag | What it does |
-|------|--------------|
-| `-p, --port <port>` | UDP port of the IPX server; the default is 19900 |
-| `-c, --configure` | Show the menu of executables; the choice becomes the new default |
-| `-i, --internet` | Prepare play over the internet: UPnP, public IP address and discovery code |
-| `-I, --public-ip <ip>` | Use this public IP address instead of finding it; requires `--internet` |
-| `-U, --no-upnp` | Do not ask the router to forward the port, when you forwarded it yourself; requires `--internet` |
-| `-n, --no-exec` | Open DOSBox with the IPX server running and run nothing; cannot be combined with `--configure` or COMMAND_PARTS |
+| Variable | Value |
+|---|---|
+| `DOSCTL_COLLECTION` | Collection type: `local_file`, `tdc_release_14`, or `s3` |
+| `DOSCTL_COLLECTION_SOURCE` | Local directory path, Internet Archive URL, or S3 bucket URI |
+
+Want to implement another collection backend? See [src/dosctl/collections/README.md](src/dosctl/collections/README.md).
+
+## Multiplayer (IPX Networking)
+
+DOSBox emulates IPX over UDP so classic DOS multiplayer games work over a local network or across the internet. One player hosts the IPX server with `dosctl net host`, and everyone else connects with `dosctl net join`. Once inside the game, select IPX in the game's multiplayer menu. DOSBox stays open when the game exits so you can replay without reconnecting.
+
+### LAN play
 
 ```bash
-dosctl net host 2c802b5e                   # Host on your local network
-dosctl net host 2c802b5e --internet        # Host over the internet
-dosctl net host 2c802b5e --internet --no-upnp --public-ip 203.0.113.5   # Skip UPnP
+# Host
+dosctl net host doom
+
+# Other players on the same network (use the IP printed by the host)
+dosctl net join doom 192.168.1.42
 ```
+
+### Internet play
+
+Pass `--internet` (`-i`) when hosting. `dosctl` will:
+
+1. Ask your router via **UPnP** to forward the UDP port (default `19900`) and keep renewing the lease every 30 minutes until DOSBox exits, then remove the mapping cleanly.
+2. Warn you if your router is behind **CGNAT** (common on Starlink and some ISPs), where port forwarding cannot work and another player should host.
+3. Detect your public IP (via UPnP or `api.ipify.org` / `checkip.amazonaws.com`) and print a short **discovery code** (`WORD-NNNNN`, or `WORD-NNNNN-Pxxxx` for a custom port).
+
+```bash
+# Host over the internet (automatic UPnP + discovery code)
+dosctl net host doom --internet
+
+# Host when you already forwarded the port manually on your router
+dosctl net host doom --internet --no-upnp --public-ip 203.0.113.5
 ```
+```text
 Setting up internet play (UPnP skipped)...
 Using provided public IP: 203.0.113.5
 
@@ -272,131 +181,205 @@ Hosting IPX server on port 19900.
 Your discovery code: NOON-00MBP
 
 Share this code with other players. They can join with:
-  dosctl net join 2c802b5e NOON-00MBP
+  dosctl net join doom NOON-00MBP
 
-Starting 'TENTACLE.EXE' with DOSBox (IPX networking)...
+Starting 'DOOM.EXE' with DOSBox (IPX networking)...
 ```
-
-When you have forwarded the port on your router yourself, skip UPnP and give your public IP address with `--no-upnp --public-ip`.
-
-### `dosctl net join GAME_ID|ALIAS HOST_IP [COMMAND_PARTS]...`
-
-Joins a game that another player hosts with `net host`. HOST_IP is the host's IPv4 address on your local network, or the discovery code the host printed. `net join` installs the game and chooses the command as `play` does, starts DOSBox connected to the host's IPX server, and runs the command. As with `net host`, DOSBox stays open after the game exits. The port comes from the discovery code when the code carries a port other than 19900. Otherwise the port comes from `--port`.
-
-| Flag | What it does |
-|------|--------------|
-| `-p, --port <port>` | UDP port of the host's IPX server; the default is 19900 |
-| `-c, --configure` | Show the menu of executables; the choice becomes the new default |
 
 ```bash
-dosctl net join 2c802b5e 192.168.2.105     # Join on the local network
-dosctl net join 2c802b5e NOON-00MBP        # Join over the internet
+# Join using the discovery code
+dosctl net join doom NOON-00MBP
 ```
-```
-Resolved discovery code: 203.0.113.5:19900
-Connecting to IPX server at 203.0.113.5:19900...
 
-Starting 'TENTACLE.EXE' with DOSBox (IPX networking)...
+## Command Reference
+
+Run `dosctl --help` or `dosctl <command> --help` at any time. Any command accepting `GAME_ID|ALIAS` works with either an 8-character ID or a saved alias.
+
+| Command | Description |
+|---|---|
+| `dosctl list` | List all games in the active catalog (or only installed ones) |
+| `dosctl search` | Search the catalog by regex and/or release year |
+| `dosctl play` | Install (if needed) and launch a game in DOSBox |
+| `dosctl info` | Show metadata, status, paths, alias, and saved launch command |
+| `dosctl inspect` | List installed files or executables for a game |
+| `dosctl delete` | Uninstall a game and clean up its archive, aliases, and saved command |
+| `dosctl alias` | Manage memorable game aliases (`set`, `remove`, `list`) |
+| `dosctl col` | Manage game collections (`add`, `use`, `list`, `remove`) |
+| `dosctl net` | Host or join IPX multiplayer sessions (`host`, `join`) |
+| `dosctl refresh` | Rebuild the active catalog from its source (`--force`) |
+| `dosctl version` | Print the installed version (same as `dosctl -v`) |
+
+### `dosctl list`
+
+```bash
+dosctl list                       # All games, sorted by name
+dosctl list --sort-by year        # Sorted by release year
+dosctl list --installed           # Only installed games
 ```
+
+| Flag | Description |
+|---|---|
+| `-s, --sort-by [name\|year]` | Sort by `name` (default) or `year` |
+| `-i, --installed` | Show only installed games |
+
+### `dosctl search [QUERY]`
+
+`QUERY` is a regular expression matched anywhere in the game name (case-insensitive by default). You must provide `QUERY`, `--year`, or both.
+
+```bash
+dosctl search "Dune" --sort-by year
+dosctl search "^Dune II" --year 1992
+dosctl search --year 1993
+```
+
+| Flag | Description |
+|---|---|
+| `-y, --year <year>` | Filter to games released in `<year>` |
+| `-c, --case-sensitive` | Match case in `QUERY` |
+| `-s, --sort-by [name\|year]` | Sort by `name` (default) or `year` |
+
+### `dosctl play GAME_ID|ALIAS [COMMAND_PARTS]...`
+
+Installs the game if needed, mounts its install directory as `C:`, runs the chosen command inside DOSBox, and exits DOSBox when the game closes.
+
+Command resolution order:
+1. `--configure` → prompts to pick from all executables in the install directory.
+2. `COMMAND_PARTS` → runs the supplied command directly.
+3. Saved default → runs the command saved from a previous launch.
+4. Auto-detect → runs the sole executable if only one exists, otherwise prompts you to choose.
+
+Before saving a command as the new default, `dosctl` checks that the executable exists (case-insensitively, automatically trying `.COM`, `.EXE`, and `.BAT` when the extension is omitted — so `doom` resolves to `DOOM.EXE`). Forward slashes are converted to backslashes, and paths inside subdirectories automatically `CD` into that folder first.
+
+```bash
+dosctl play tentacle                       # Run saved default command
+dosctl play tentacle --configure           # Pick a different default executable
+dosctl play tentacle DOTT.EXE              # Run DOTT.EXE and save it as default
+dosctl play tentacle -- TENTACLE.EXE -x    # Use -- to pass flags starting with '-' to the game
+dosctl play d44bf6dc INSTALL.EXE --floppy  # Mount as A: and C: for floppy-based installers
+dosctl play tentacle --no-exec             # Drop into DOSBox at C:\> (or A:\> with -a)
+```
+
+| Flag | Description |
+|---|---|
+| `-c, --configure` | Prompt to re-select the default executable |
+| `-a, --floppy` | Also mount the install directory as drive `A:` and start there (does not overwrite the saved default command) |
+| `-n, --no-exec` | Open DOSBox at the prompt without running a command (cannot be combined with `--configure` or `COMMAND_PARTS`) |
+
+**Per-game DOSBox configuration:** Place a `dosbox.conf` file inside a game's install directory (find it with `dosctl info <game>`) and `play`, `net host`, and `net join` will automatically pass it to DOSBox via `-conf` to customize CPU cycles, sound, or memory for that game alone.
+
+### `dosctl info GAME_ID|ALIAS`
+
+Displays catalog metadata, alias (if any), install status (`Not downloaded`, `Downloaded`, or `Installed`), relevant file path, and saved launch command.
+
+```bash
+dosctl info tentacle
+```
+```text
+Name:    Maniac Mansion- Day of the Tentacle v1.5 (1993)(LucasArts Entertainment Company LLC) [Adventure]
+ID:      2c802b5e
+Year:    1993
+Alias:   tentacle
+Status:  Installed
+Path:    ~/.local/share/dosctl/installed/tdc/2c802b5e
+Command: TENTACLE.EXE
+```
+
+### `dosctl inspect GAME_ID|ALIAS`
+
+Lists every file in an installed game's directory (recursively). Use `-e, --executables` to show only `.exe`, `.com`, and `.bat` files — handy right after running a floppy installer.
+
+```bash
+dosctl inspect -e tentacle
+```
+
+### `dosctl delete GAME_ID|ALIAS`
+
+Prompts for confirmation, then removes the game's install directory, downloaded archive (for remote collections), scoped aliases, and saved default launch command.
+
+```bash
+dosctl delete tentacle
+```
+
+### `dosctl alias`
+
+Aliases must start with a lowercase letter or digit and contain only lowercase letters, digits, and hyphens (`[a-z0-9][a-z0-9-]*`). Each alias is scoped to the collection active when it was created (legacy aliases without a collection match any collection).
+
+| Subcommand | Description |
+|---|---|
+| `dosctl alias set <alias> <game-id>` | Create or update an alias for a game in the active collection |
+| `dosctl alias remove <alias>` | Delete an alias |
+| `dosctl alias list` | List all aliases with their game ID, name, and collection |
+
+### `dosctl col`
+
+Collection names follow the same `[a-z0-9][a-z0-9-]*` format as aliases.
+
+| Subcommand | Description |
+|---|---|
+| `dosctl col add <name> <source> [-t, --type <type>]` | Register a collection (`local_file`, `tdc_release_14`, or `s3`) |
+| `dosctl col use <name>` | Switch the active collection |
+| `dosctl col list` | List all collections (`*` marks the active one) |
+| `dosctl col remove <name>` | Remove a collection and its cached catalog (installed games are kept; built-in `tdc` cannot be removed) |
+
+### `dosctl net`
+
+| Subcommand | Flags |
+|---|---|
+| `dosctl net host GAME_ID\|ALIAS [COMMAND_PARTS]...` | `-p/--port` (default `19900`), `-c/--configure`, `-i/--internet`, `-I/--public-ip` (requires `-i`), `-U/--no-upnp` (requires `-i`), `-n/--no-exec` |
+| `dosctl net join GAME_ID\|ALIAS HOST_IP [COMMAND_PARTS]...` | `-p/--port` (default `19900`; overridden if a discovery code carries a custom port), `-c/--configure` |
 
 ### `dosctl refresh --force`
 
-Builds the catalog again from its source. Without `--force`, `refresh` prints a reminder to add the flag and changes nothing. When the catalog comes from a directory, the download lines are replaced by a count of the archives found.
-
-```bash
-dosctl refresh --force
-```
-```
-Ensuring application directories exist...
-Rebuilding the catalog...
-Downloading game list from https://ia800906.us.archive.org/view_archive.php?archive=/4/items/Total_DOS_Collection_Release_14/TDC_Release_14.zip...
-✅ Game list refreshed successfully.
-```
+Rebuilds the active collection's catalog from its source. Without `--force`, prints a reminder and makes no changes.
 
 ### `dosctl version`
 
-Prints the version of `dosctl`, as `dosctl -v` does:
+Prints the installed version (`dosctl 2.0.1`). Equivalent to `dosctl -v` / `dosctl --version`.
 
-```bash
-dosctl version
-```
-```
-dosctl 1.11.0
-```
+## Files & Storage
 
-## Files
-
-`dosctl` keeps settings in a config directory and games in a data directory. The table gives both directories for each platform. On macOS and Windows the two are the same directory.
+`dosctl` stores configuration and game data in platform-standard locations (unified into a single directory on macOS and Windows):
 
 | Platform | Config directory | Data directory |
-|----------|------------------|----------------|
-| Linux | `~/.config/dosctl/` | `~/.local/share/dosctl/` |
-| macOS | `~/.local/share/dosctl/` | `~/.local/share/dosctl/` |
-| Windows | `%USERPROFILE%\AppData\Local\`dosctl`\` | `%USERPROFILE%\AppData\Local\`dosctl`\` |
+|---|---|---|
+| **Linux** | `~/.config/dosctl/` | `~/.local/share/dosctl/` |
+| **macOS** | `~/.local/share/dosctl/` | `~/.local/share/dosctl/` |
+| **Windows** | `%USERPROFILE%\AppData\Local\dosctl\` | `%USERPROFILE%\AppData\Local\dosctl\` |
 
-The config directory holds four files, each created when first needed:
-
-```
+```text
 <config-dir>/
-  aliases.json       # Aliases, each with its game ID, game name and collection
-  collections.json   # The collections added with `col add`, and the name of the one in use
-  play_config.json   # The saved default command of each game, per collection
-  ipx.conf           # A DOSBox config that turns IPX on, written for `net host` and `net join'
-```
+├── aliases.json                       # Game aliases (per collection)
+├── collections.json                   # Registered collections and active selection
+├── play_config.json                   # Saved default launch commands (per collection)
+└── ipx.conf                           # Generated DOSBox config enabling IPX networking
 
-The data directory holds the catalogs, the downloaded archives and the installed games. A directory collection has no catalog file, because `dosctl` reads the directory itself. Every collection installs its games into its own subdirectory of `installed/` and `downloads/`, named after the collection, so two collections cannot collide on the same game ID:
-
-```
 <data-dir>/
-  collections/
-    <collection>/games.txt   # The catalog; collections/ holds tdc's directly
-  downloads/<collection>/    # A collection's downloads, each named '<name> [<game-id>].zip'
-  installed/<collection>/<game-id>/   # The unpacked archive; dosbox.conf is optional
+├── collections/
+│   ├── games.txt                      # Built-in 'tdc' catalog
+│   └── <collection>/games.txt         # Cached catalog for other remote collections
+├── downloads/<collection>/            # Downloaded archives: '<name> [<game-id>].zip'
+└── installed/<collection>/<game-id>/  # Unpacked game files (optional dosbox.conf)
 ```
 
-## Where the games come from
-
-By default the catalog is the list of zip archives in the [Total DOS Collection Release 14](https://archive.org/details/Total_DOS_Collection_Release_14) on the Internet Archive, the built-in collection `tdc`. Each game's ID is the first 8 characters of the SHA-1 hash of its archive path. To play archives of your own, add the place that holds them as a collection and switch to it (see [`dosctl` col](#dosctl-col)): a directory of zip archives, or an S3-compatible bucket (AWS S3, MinIO, Backblaze B2, DigitalOcean Spaces, Wasabi) that allows public reads.
-
-```bash
-dosctl col add mine ~/src/dosctl/src/dosgames                      # A directory
-dosctl col add aws-mirror s3://my-bucket/dosgames                  # AWS S3
-dosctl col add minio s3+https://minio.example.com:9000/games       # Any S3-compatible endpoint
-dosctl col use mine
-```
-```
-Collection 'mine' (local_file) added: /Users/xesco/src/dosctl/src/dosgames
-Use 'dosctl col use mine' to switch to it.
-Now using collection 'mine'.
-```
-
-`dosctl` treats every `.zip` file in the directory and its subdirectories as a game. The game's name is the file name without the extension. The game's year is the first four digits in parentheses in the file name. The game's ID is the first 8 characters of the SHA-1 hash of the file's path relative to the directory. `dosctl` reads the directory again on every command, so `refresh` is never needed. `play` unpacks the archive from the directory, so nothing is written to `downloads/`. `info` never reports a game from the directory as downloaded. `delete` never removes a file from the directory.
-
-Every collection installs its games into `installed/<collection>/` (and keeps its downloads in `downloads/<collection>/`), so the same game ID in two collections stays two installations. `dosctl` does not move installations made by a previous version: a game in the old flat location stays there, `info` reports it as not installed, and `play` downloads and installs the game again into the collection's scope. To keep an old installation, move it into the scope by hand (`mv installed/<game-id> installed/tdc/<game-id>`, and the archive in `downloads/` the same way), or play the game again and delete the leftover directory (see [Files](#files)).
-
-Two environment variables select a collection for one shell without adding it. They take precedence over the collection in use. While the variables are set, `dosctl col list` prints a line saying so. The table names them.
-
-| Variable | Value |
-|----------|-------|
-| `DOSCTL_COLLECTION` | The type: `local_file`, `tdc_release_14` or `s3` |
-| `DOSCTL_COLLECTION_SOURCE` | The directory, the URL of the Internet Archive page, or the S3 bucket URI |
-
-You can add collections of other kinds (see [src/dosctl/collections/README.md](src/dosctl/collections/README.md)).
+> **Upgrading from `dosctl` 1.x:** Version 2.0 scopes `installed/` and `downloads/` per collection (`installed/tdc/<game-id>/` instead of `installed/<game-id>/`) and does not migrate old flat directories automatically. Either move them into place manually (`mv installed/<game-id> installed/tdc/<game-id>`, and the same for `downloads/`) or simply re-run `dosctl play` and delete the leftover flat directories.
 
 ## Development
 
-The project uses [uv](https://docs.astral.sh/uv/). Clone the repository, then run these commands in order:
+`dosctl` uses [uv](https://docs.astral.sh/uv/) for environment and dependency management.
 
 ```bash
-git clone git@github.com:xesco/dosctl.git
+git clone https://github.com/xesco/dosctl.git
 cd dosctl
-uv sync           # Create .venv and install the runtime and development dependencies
-uv run dosctl     # Run the CLI from the source
-uv run pytest     # Run the tests
+uv sync                # Create .venv and install runtime + dev dependencies
+uv run dosctl --help   # Run the CLI from source
+uv run pytest          # Run the test suite
+uv run ruff check .    # Lint
 ```
 
-Commit messages follow Conventional Commits, and a push to `main` releases automatically (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+Contributions are welcome! Commits follow [Conventional Commits](https://www.conventionalcommits.org/) and releases publish automatically on pushes to `main`. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
-## Disclaimer
+## Disclaimer & License
 
-`dosctl` does not host or distribute any games. It manages content from an external source, and you are responsible for having the legal rights to any content you use. `dosctl` is released under the MIT license (see [LICENSE](LICENSE)).
+`dosctl` does not host or distribute any games. It is a management interface for external archives and local files, and you are solely responsible for ensuring you have the legal rights to any content you use.
+
+Released under the [MIT License](LICENSE).

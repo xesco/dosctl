@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository.
 
 ## Project Overview
 
-dosctl is a Python CLI tool for managing and playing DOS games via DOSBox. It downloads games from Archive.org collections (currently Total DOS Collection Release 14), manages installations, and launches them through DOSBox. Supports Linux, macOS, and Windows.
+dosctl is a Python CLI tool for managing and playing DOS games via DOSBox. It supports game collections from Archive.org (built-in Total DOS Collection Release 14), local directories of zip archives, and S3-compatible buckets, manages installations, and launches games through DOSBox (including IPX multiplayer). Supports Linux, macOS, and Windows.
 
 ## Development Commands
 
@@ -55,7 +55,7 @@ Most commands are wrapped with `@ensure_cache`, which automatically creates dire
 - `archive_org.py` — `ArchiveOrgCollection` base + `TotalDOSCollectionRelease14` concrete class
 - `s3.py` — `S3Collection`: anonymous ListObjectsV2 over HTTPS for `s3://` and `s3+http(s)://` sources
 - `local_file.py` — `LocalFileCollection`: zip archives in a local directory, rescanned every run, unpacked in place
-- `factory.py` — creates collection instances; keys `tdc_release_14` and `local_file`
+- `factory.py` — creates collection instances; keys `tdc_release_14`, `local_file`, and `s3`
 - The collection in use comes from `lib/collections_store.py`: `DOSCTL_COLLECTION`/`DOSCTL_COLLECTION_SOURCE` if set, else the active entry of `collections.json` (built-in `tdc` by default); each named collection has its own cache dir
 - Game IDs are 8-character SHA1 hash prefixes derived from the archive path
 
@@ -94,7 +94,7 @@ Most commands are wrapped with `@ensure_cache`, which automatically creates dire
 
 ### Col Command (`src/dosctl/commands/col.py`)
 - Click subgroup with four subcommands: `add`, `use`, `list`, `remove`
-- `add NAME SOURCE [--type]` — type defaults to `local_file` unless SOURCE is an http(s) URL; a directory must exist and is stored resolved
+- `add NAME SOURCE [--type]` — type defaults to `tdc_release_14` for `http(s)://`, `s3` for `s3://` or `s3+http(s)://`, and `local_file` otherwise; a local directory must exist and is stored resolved
 - `use NAME` — sets the active collection; `list` marks it with `*` and notes an env override; `remove` deletes the entry and its cache dir, refuses `tdc`, and falls back to `tdc` when the active one is removed
 
 ### Info Command (`src/dosctl/commands/info.py`)

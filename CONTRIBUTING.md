@@ -15,11 +15,30 @@
 
 ---
 
-# Commit Message Format
+## Development Setup
+
+This project uses [uv](https://docs.astral.sh/uv/) for dependency and environment management.
+
+```bash
+git clone https://github.com/xesco/dosctl.git
+cd dosctl
+uv sync
+```
+
+Run tests and linting before opening a pull request:
+
+```bash
+uv run pytest
+uv run ruff check .
+```
+
+---
+
+## Commit Message Format
 
 This project uses [Conventional Commits](https://www.conventionalcommits.org/) for automated semantic releases.
 
-## Format
+### Format
 
 ```
 <type>[optional scope]: <description>
@@ -29,21 +48,23 @@ This project uses [Conventional Commits](https://www.conventionalcommits.org/) f
 [optional footer(s)]
 ```
 
-## Types
+### Types
 
-- **feat**: A new feature (triggers minor version bump)
-- **fix**: A bug fix (triggers patch version bump)
-- **docs**: Documentation changes (triggers patch version bump)
-- **style**: Code style changes (formatting, etc.) (triggers patch version bump)
-- **refactor**: Code refactoring (triggers patch version bump)
-- **test**: Adding or updating tests (triggers patch version bump)
-- **build**: Build system changes (triggers patch version bump)
-- **ci**: CI/CD changes (triggers patch version bump)
-- **perf**: Performance improvements (triggers patch version bump)
-- **revert**: Reverting changes (triggers patch version bump)
+Only types that change shipped behavior trigger a release (using semantic-release's default Angular rules):
+
+- **feat**: A new feature (minor version bump)
+- **fix**: A bug fix (patch version bump)
+- **perf**: Performance improvement (patch version bump)
+- **revert**: Reverting a previous commit (patch version bump)
+- **docs**: Documentation changes (no version bump)
+- **style**: Formatting and code style changes (no version bump)
+- **refactor**: Code refactoring without behavior change (no version bump)
+- **test**: Adding or updating tests (no version bump)
+- **build**: Build system or dependency changes (no version bump)
+- **ci**: CI/CD workflow changes (no version bump)
 - **chore**: Maintenance tasks (no version bump)
 
-## Breaking Changes
+### Breaking Changes
 
 Add `BREAKING CHANGE:` in the footer or use `!` after the type to trigger a major version bump:
 
@@ -59,15 +80,15 @@ feat: add new API
 BREAKING CHANGE: removes the old API endpoint
 ```
 
-## Examples
+### Examples
 
-- `feat: add version flag to CLI` → 0.1.0 → 0.2.0
-- `fix: resolve integration test failures` → 0.2.0 → 0.2.1
-- `feat!: redesign command structure` → 0.2.1 → 1.0.0
-- `docs: update README with new examples` → 0.2.1 → 0.2.2
+- `feat: add version flag to CLI` → `0.1.0` → `0.2.0`
+- `fix: resolve integration test failures` → `0.2.0` → `0.2.1`
+- `feat!: redesign command structure` → `0.2.1` → `1.0.0`
+- `docs: update README with new examples` → no version change
 - `chore: update dependencies` → no version change
 
-## Automatic Process
+### Automatic Process
 
 When you push to `main`:
 1. Semantic-release analyzes commit messages since last release
