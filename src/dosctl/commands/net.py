@@ -1,16 +1,16 @@
 """Multiplayer networking commands for DOS games via IPX."""
 
-import textwrap
+import subprocess
 
 import click
 
 from dosctl.lib.aliases import resolve_game_id
-from dosctl.lib.config_store import set_game_command
+from dosctl.lib.config_store import get_game_command, set_game_command
 from dosctl.lib.decorators import ensure_cache
 from dosctl.lib.discovery import encode_discovery_code, resolve_host
-from dosctl.lib.dosbox import get_dosbox_launcher, is_dosbox_installed
+from dosctl.lib.dosbox import DOSBOX_NOT_FOUND_HELP, get_dosbox_launcher, is_dosbox_installed
 from dosctl.lib.executables import executable_exists, get_or_prompt_command
-from dosctl.lib.game import install_game
+from dosctl.lib.game import INSTALL_ERRORS, install_game
 from dosctl.lib.network import (
     DEFAULT_IPX_PORT,
     IPXClientConfig,
@@ -21,55 +21,52 @@ from dosctl.lib.network import (
 )
 from dosctl.lib.upnp import UPnPPortMapper
 
+# Renew the UPnP lease (3600 s) well before it runs out.
+_LEASE_RENEW_SECONDS = 1800
+
 
 def _check_dosbox():
-    """Check that DOSBox is installed, print help if not. Returns True if OK."""
-    if is_dosbox_installed():
-        return True
+    """Raise a ClickException with install help when DOSBox is missing."""
+    if not is_dosbox_installed():
+        raise click.ClickException(DOSBOX_NOT_FOUND_HELP)
 
-    help_text = textwrap.dedent("""
-        Error: 'dosbox' command not found in your PATH.
 
-        Please install DOSBox. We recommend DOSBox Staging for the best experience.
-
-        To install with Homebrew on macOS:
-          brew install dosbox           # For standard DOSBox
-          brew install dosbox-staging # For DOSBox Staging (recommended)
-
-        If you install DOSBox Staging, you may need to create a symlink so `dosctl` can find it:
-          ln -s "$(brew --prefix dosbox-staging)/bin/dosbox-staging" ~/.local/bin/dosbox
-    """)
-    click.echo(help_text, err=True)
-    return False
+def _install(collection, game_id):
+    """Install the game and return its path; raises ClickException or Exit on failure."""
+    try:
+        _, game_install_path = install_game(collection, game_id)
+    except INSTALL_ERRORS as e:
+        raise click.ClickException(str(e)) from e
+    if not game_install_path:
+        # The download already reported its error.
+        raise click.exceptions.Exit(1)
+    return game_install_path
 
 
 def _prepare_game(collection, game_id, command_parts, configure):
-    """Install game and resolve executable. Returns (install_path, command) or (None, None)."""
-    _, game_install_path = install_game(collection, game_id)
-    if not game_install_path:
-        return None, None
+    """Install game and resolve executable. Returns (install_path, command)."""
+    scope = collection.scope
+    game_install_path = _install(collection, game_id)
 
     chosen_command_str = get_or_prompt_command(
-        game_id, game_install_path, command_parts, configure
+        game_id, game_install_path, command_parts, configure, scope
     )
     if not chosen_command_str:
-        return None, None
+        raise click.exceptions.Exit(1)
 
-    # Save the chosen command for future runs
-    set_game_command(game_id, chosen_command_str)
-
-    # Validate that the chosen executable exists
+    # Check before saving, so a mistyped command does not replace a working one.
     executable_name = chosen_command_str.split()[0]
     if not executable_exists(game_install_path, executable_name):
-        click.echo(f"Error: Executable '{executable_name}' not found.", err=True)
-        set_game_command(game_id, None)
-        return None, None
+        if get_game_command(game_id, scope) == chosen_command_str:
+            set_game_command(game_id, None, scope)
+        raise click.ClickException(f"Executable '{executable_name}' not found.")
 
+    set_game_command(game_id, chosen_command_str, scope)
     return game_install_path, chosen_command_str
 
 
 def _launch_net_game(game_install_path, chosen_command_str, ipx_config, conf=None):
-    """Launch a game with DOSBox and IPX networking enabled.
+    """Launch a game with DOSBox and IPX networking enabled; returns the DOSBox process.
 
     If chosen_command_str is None, opens DOSBox at the mounted directory
     with IPX networking but without running any executable.
@@ -82,21 +79,34 @@ def _launch_net_game(game_install_path, chosen_command_str, ipx_config, conf=Non
         click.echo("Opening DOSBox at game directory (IPX networking)...")
 
     try:
-        launcher = get_dosbox_launcher()
-        launcher.launch_game(
+        return get_dosbox_launcher().launch_game(
             game_path=game_install_path,
             command=chosen_command_str,
             ipx=ipx_config,
             conf=conf,
         )
     except RuntimeError as e:
-        click.echo(f"Error: {e}", err=True)
-        click.echo(
-            "Please ensure DOSBox is installed and available in your system PATH.",
-            err=True,
-        )
-    except Exception as e:
-        click.echo(f"Error launching game: {e}", err=True)
+        raise click.ClickException(
+            f"{e}. Please ensure DOSBox is installed and available in your system PATH."
+        ) from e
+    except OSError as e:
+        raise click.ClickException(f"Could not launch DOSBox: {e}") from e
+
+
+def _hold_port_mapping(process, mapper, port):
+    """Wait for DOSBox to exit, renewing the UPnP lease; the atexit cleanup then closes the port."""
+    click.echo(f"Keeping UDP port {port} open until DOSBox exits.")
+    local_ip = get_local_ip()
+    try:
+        while True:
+            try:
+                process.wait(timeout=_LEASE_RENEW_SECONDS)
+                return
+            except subprocess.TimeoutExpired:
+                if local_ip:
+                    mapper.add_port_mapping(port, local_ip)
+    except KeyboardInterrupt:
+        click.echo("\nInterrupted; closing the port.")
 
 
 def _setup_internet_hosting(port, game_id, public_ip=None, no_upnp=False):
@@ -295,70 +305,55 @@ def host(
 
       dosctl net host GAME_ID --internet --no-upnp --public-ip 203.0.113.5
     """
-    if not _check_dosbox():
-        return
+    _check_dosbox()
 
-    game_id = resolve_game_id(game_id)
+    game_id = resolve_game_id(game_id, collection.scope)
 
-    # --public-ip and --no-upnp require --internet
     if (public_ip or no_upnp) and not internet:
-        click.echo(
-            "Error: --public-ip and --no-upnp require the --internet flag.",
-            err=True,
-        )
-        return
+        raise click.UsageError("--public-ip and --no-upnp require the --internet flag.")
 
-    # --no-exec is incompatible with command_parts and --configure
     if no_exec and (command_parts or configure):
-        click.echo(
-            "Error: --no-exec cannot be used with --configure or command arguments.",
-            err=True,
+        raise click.UsageError("--no-exec cannot be used with --configure or command arguments.")
+
+    if no_exec:
+        game_install_path, chosen_command_str = _install(collection, game_id), None
+    else:
+        game_install_path, chosen_command_str = _prepare_game(
+            collection, game_id, command_parts, configure
         )
-        return
 
-    try:
-        if no_exec:
-            # No-exec mode: install game but skip executable selection
-            _, game_install_path = install_game(collection, game_id)
-            if not game_install_path:
-                return
-            chosen_command_str = None
-        else:
-            game_install_path, chosen_command_str = _prepare_game(
-                collection, game_id, command_parts, configure
+    mapper = None
+    if internet:
+        mapper = _setup_internet_hosting(port, game_id, public_ip=public_ip, no_upnp=no_upnp)
+    else:
+        # LAN mode: show local IP and join instructions
+        local_ip = get_local_ip()
+        click.echo(f"\nHosting IPX server on port {port}.")
+        if local_ip:
+            click.echo(f"Your local IP appears to be: {local_ip}")
+            click.echo(
+                f"\nOther players on your network can join with:"
+                f"\n  dosctl net join {game_id} {local_ip}"
             )
-            if not game_install_path:
-                return
-
-        if internet:
-            _setup_internet_hosting(port, game_id, public_ip=public_ip, no_upnp=no_upnp)
+            if port != DEFAULT_IPX_PORT:
+                click.echo(f"  dosctl net join {game_id} {local_ip} --port {port}")
         else:
-            # LAN mode: show local IP and join instructions
-            local_ip = get_local_ip()
-            click.echo(f"\nHosting IPX server on port {port}.")
-            if local_ip:
-                click.echo(f"Your local IP appears to be: {local_ip}")
-                click.echo(
-                    f"\nOther players on your network can join with:"
-                    f"\n  dosctl net join {game_id} {local_ip}"
-                )
-                if port != DEFAULT_IPX_PORT:
-                    click.echo(f"  dosctl net join {game_id} {local_ip} --port {port}")
-            else:
-                click.echo(
-                    "Could not detect your local IP. "
-                    "Share your IP address with the other player."
-                )
-            click.echo()
+            click.echo(
+                "Could not detect your local IP. "
+                "Share your IP address with the other player."
+            )
+        click.echo()
 
-        ipx_config = IPXServerConfig(port=port)
-        conf_path = game_install_path / "dosbox.conf"
-        _launch_net_game(game_install_path, chosen_command_str, ipx_config, conf=conf_path if conf_path.exists() else None)
+    ipx_config = IPXServerConfig(port=port)
+    conf_path = game_install_path / "dosbox.conf"
+    process = _launch_net_game(
+        game_install_path, chosen_command_str, ipx_config,
+        conf=conf_path if conf_path.exists() else None,
+    )
 
-    except FileNotFoundError as e:
-        click.echo(f"Error: {e}", err=True)
-    except Exception as e:
-        click.echo(f"An unexpected error occurred: {e}", err=True)
+    # dosctl must outlive DOSBox: exiting runs the atexit cleanup that closes the port.
+    if mapper is not None and process is not None:
+        _hold_port_mapping(process, mapper, port)
 
 
 @net.command()
@@ -391,47 +386,35 @@ def join(collection, game_id, host_ip, command_parts, port, configure):
 
       dosctl net join GAME_ID DOOM-3KF8A          # Internet (discovery code)
     """
-    if not _check_dosbox():
-        return
+    _check_dosbox()
 
-    game_id = resolve_game_id(game_id)
+    game_id = resolve_game_id(game_id, collection.scope)
 
+    # Resolve host_ip: could be a raw IP or a discovery code
     try:
-        # Resolve host_ip: could be a raw IP or a discovery code
-        try:
-            resolved_ip, resolved_port = resolve_host(host_ip, default_port=port)
-        except ValueError as e:
-            click.echo(f"Error: {e}", err=True)
-            return
+        resolved_ip, resolved_port = resolve_host(host_ip, default_port=port)
+    except ValueError as e:
+        raise click.BadParameter(str(e), param_hint="HOST_IP") from e
 
-        # If the user provided a discovery code, the port embedded in the code
-        # takes precedence. If they provided a raw IP, use the --port flag.
-        # However, if the user explicitly passed --port with a code, that's
-        # ambiguous; we prefer the code's port (unless it's the default).
-        if "." not in host_ip and resolved_port != DEFAULT_IPX_PORT:
-            # Code had a custom port embedded
-            actual_port = resolved_port
-        else:
-            actual_port = port
+    # A discovery code's embedded custom port wins over --port; a raw IP uses --port.
+    if "." not in host_ip and resolved_port != DEFAULT_IPX_PORT:
+        actual_port = resolved_port
+    else:
+        actual_port = port
 
-        game_install_path, chosen_command_str = _prepare_game(
-            collection, game_id, command_parts, configure
-        )
-        if not game_install_path:
-            return
+    game_install_path, chosen_command_str = _prepare_game(
+        collection, game_id, command_parts, configure
+    )
 
-        # Show what we resolved
-        if "." not in host_ip:
-            click.echo(f"\nResolved discovery code: {resolved_ip}:{actual_port}")
+    if "." not in host_ip:
+        click.echo(f"\nResolved discovery code: {resolved_ip}:{actual_port}")
 
-        click.echo(f"Connecting to IPX server at {resolved_ip}:{actual_port}...")
-        click.echo()
+    click.echo(f"Connecting to IPX server at {resolved_ip}:{actual_port}...")
+    click.echo()
 
-        ipx_config = IPXClientConfig(host=resolved_ip, port=actual_port)
-        conf_path = game_install_path / "dosbox.conf"
-        _launch_net_game(game_install_path, chosen_command_str, ipx_config, conf=conf_path if conf_path.exists() else None)
-
-    except FileNotFoundError as e:
-        click.echo(f"Error: {e}", err=True)
-    except Exception as e:
-        click.echo(f"An unexpected error occurred: {e}", err=True)
+    ipx_config = IPXClientConfig(host=resolved_ip, port=actual_port)
+    conf_path = game_install_path / "dosbox.conf"
+    _launch_net_game(
+        game_install_path, chosen_command_str, ipx_config,
+        conf=conf_path if conf_path.exists() else None,
+    )

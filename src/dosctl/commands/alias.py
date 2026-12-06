@@ -28,15 +28,13 @@ def alias_set(collection, alias_name, game_id):
     try:
         _validate_alias(alias_name)
     except ValueError as e:
-        click.echo(f"Error: {e}", err=True)
-        return
+        raise click.ClickException(str(e)) from e
 
     game = collection.find_game(game_id)
     if not game:
-        click.echo(f"Error: No game with ID '{game_id}' found in the collection.", err=True)
-        return
+        raise click.ClickException(f"No game with ID '{game_id}' found in the collection.")
 
-    set_alias(alias_name, game_id, game["name"])
+    set_alias(alias_name, game_id, game["name"], collection.scope)
     click.echo(f"Alias '{alias_name}' → '{game_id}' ({game['name']}) saved.")
 
 
@@ -46,9 +44,9 @@ def alias_remove(alias_name):
     """Remove ALIAS_NAME."""
     try:
         remove_alias(alias_name)
-        click.echo(f"Alias '{alias_name}' removed.")
     except KeyError:
-        click.echo(f"Error: No alias '{alias_name}' found.", err=True)
+        raise click.ClickException(f"No alias '{alias_name}' found.") from None
+    click.echo(f"Alias '{alias_name}' removed.")
 
 
 @alias.command(name="list")
@@ -60,4 +58,5 @@ def alias_list():
         return
     click.echo("Defined aliases:")
     for name, entry in sorted(aliases.items()):
-        click.echo(f"  {name} → {entry['id']} ({entry['name']})")
+        where = f" [{entry['collection']}]" if entry.get("collection") else ""
+        click.echo(f"  {name} → {entry['id']} ({entry['name']}){where}")

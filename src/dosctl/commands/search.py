@@ -17,8 +17,7 @@ def search(collection, query, case_sensitive, year, sort_by):
     Searches for games in the local cache.
     """
     if not query and not year:
-        click.echo("Error: You must provide a search query or a year.", err=True)
-        return
+        raise click.UsageError("You must provide a search query or a year.")
 
     games = collection.get_games()
 

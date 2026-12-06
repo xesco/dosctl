@@ -15,6 +15,7 @@ def _make_collection(game=GAME):
     mock.scope = None
     mock.installed_dir_for.side_effect = lambda base: base
     mock.downloads_dir_for.side_effect = lambda base: base
+    mock.archive_path.side_effect = lambda gid, d: d / f"{game['name']}.zip"
     return mock
 
 
@@ -51,7 +52,7 @@ class TestInfoCommand:
                 mock_col.return_value = _make_collection()
                 result = runner.invoke(cli, ["info", "notfound"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "Error" in result.output
 
     def test_game_with_no_year_shows_placeholder(self, tmp_path):

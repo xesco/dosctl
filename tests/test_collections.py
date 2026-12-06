@@ -4,7 +4,9 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import click
 import pytest
+import requests
 
 from dosctl.collections.archive_org import TotalDOSCollectionRelease14
 
@@ -312,3 +314,15 @@ class TestCollectionFactory:
         available = get_available_collections()
         assert "tdc_release_14" in available
         assert len(available) >= 1
+
+
+class TestArchiveOrgListingErrors:
+    def test_network_error_becomes_click_exception(self, tmp_path):
+        collection = TotalDOSCollectionRelease14(
+            "https://ia800906.us.archive.org/view_archive.php?archive=/4/items/X/Y.zip",
+            str(tmp_path),
+        )
+        with patch("requests.get", side_effect=requests.exceptions.ConnectionError("offline")):
+            with pytest.raises(click.ClickException, match="Could not list games.*offline"):
+                collection.ensure_cache_is_present()
+        assert not (tmp_path / "games.txt").exists()

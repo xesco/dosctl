@@ -49,7 +49,7 @@ class TestAliasSet:
             with patch("dosctl.lib.decorators.create_collection") as mock_col:
                 mock_col.return_value = _make_collection()
                 result = runner.invoke(cli, ["alias", "set", "myalias", "notfound1"])
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "Error" in result.output
         assert "notfound1" in result.output
 
@@ -59,7 +59,7 @@ class TestAliasSet:
             with patch("dosctl.lib.decorators.create_collection") as mock_col:
                 mock_col.return_value = _make_collection()
                 result = runner.invoke(cli, ["alias", "set", "Bad_Name", "abc12345"])
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "Error" in result.output
 
     def test_set_updates_existing_alias(self, tmp_path):
@@ -93,7 +93,7 @@ class TestAliasRemove:
         runner = CliRunner()
         with _patch_aliases(tmp_path):
             result = runner.invoke(cli, ["alias", "remove", "doesnotexist"])
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "Error" in result.output
         assert "doesnotexist" in result.output
 

@@ -2,7 +2,7 @@
 import tempfile
 from pathlib import Path
 
-from dosctl.lib.executables import executable_exists, find_executables
+from dosctl.lib.executables import executable_exists, find_executables, resolve_executable
 
 
 class TestFindExecutables:
@@ -56,11 +56,26 @@ class TestExecutableExists:
     def test_returns_false_for_nonexistent_directory(self):
         assert executable_exists(Path("/nonexistent/path"), "game.exe") is False
 
-    def test_case_sensitive_on_current_filesystem(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-            (temp_path / "GAME.EXE").write_text("")
-            assert executable_exists(temp_path, "GAME.EXE") is True
-            is_case_sensitive = not (temp_path / "game.exe").exists()
-            if is_case_sensitive:
-                assert executable_exists(temp_path, "game.exe") is False
+    def test_ignores_case_like_dos(self, tmp_path):
+        (tmp_path / "GAME.EXE").write_text("")
+        assert executable_exists(tmp_path, "GAME.EXE") is True
+        assert executable_exists(tmp_path, "game.exe") is True
+
+    def test_tries_dos_extensions_when_omitted(self, tmp_path):
+        (tmp_path / "DOOM.EXE").write_text("")
+        assert resolve_executable(tmp_path, "doom") == tmp_path / "DOOM.EXE"
+
+    def test_com_wins_over_exe_as_in_dos(self, tmp_path):
+        (tmp_path / "GAME.EXE").write_text("")
+        (tmp_path / "GAME.COM").write_text("")
+        assert resolve_executable(tmp_path, "game") == tmp_path / "GAME.COM"
+
+    def test_resolves_subdirectory_with_either_separator(self, tmp_path):
+        (tmp_path / "BIN").mkdir()
+        (tmp_path / "BIN" / "PLAY.BAT").write_text("")
+        assert resolve_executable(tmp_path, "bin\\play") == tmp_path / "BIN" / "PLAY.BAT"
+        assert resolve_executable(tmp_path, "bin/play.bat") == tmp_path / "BIN" / "PLAY.BAT"
+
+    def test_does_not_match_a_directory(self, tmp_path):
+        (tmp_path / "GAME").mkdir()
+        assert executable_exists(tmp_path, "game") is False

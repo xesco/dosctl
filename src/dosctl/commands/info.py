@@ -2,7 +2,7 @@
 import click
 
 from dosctl.config import DOWNLOADS_DIR, INSTALLED_DIR
-from dosctl.lib.aliases import list_aliases, resolve_game_id
+from dosctl.lib.aliases import aliases_for_game_id, resolve_game_id
 from dosctl.lib.config_store import get_game_command
 from dosctl.lib.decorators import ensure_cache
 
@@ -12,22 +12,19 @@ from dosctl.lib.decorators import ensure_cache
 @ensure_cache
 def info(collection, game_id):
     """Show information about a game."""
-    game_id = resolve_game_id(game_id)
+    scope = collection.scope
+    game_id = resolve_game_id(game_id, scope)
 
     game = collection.find_game(game_id)
     if not game:
-        click.echo(f"Error: No game with ID '{game_id}' found in the collection.", err=True)
-        return
+        raise click.ClickException(f"No game with ID '{game_id}' found in the collection.")
 
-    # Resolve alias (invert the alias map to find any alias for this game)
-    alias = next(
-        (name for name, entry in list_aliases().items() if entry["id"] == game_id),
-        None,
-    )
+    aliases = aliases_for_game_id(game_id, scope)
+    alias = aliases[0] if aliases else None
 
     # Determine status and relevant paths
     install_path = collection.installed_dir_for(INSTALLED_DIR) / game_id
-    archive_path = collection.downloads_dir_for(DOWNLOADS_DIR) / f"{game['name']}.zip"
+    archive_path = collection.archive_path(game_id, collection.downloads_dir_for(DOWNLOADS_DIR))
 
     if install_path.exists():
         status = "Installed"
@@ -37,7 +34,7 @@ def info(collection, game_id):
         status = "Not downloaded"
 
     # Saved default executable
-    command = get_game_command(game_id)
+    command = get_game_command(game_id, scope)
 
     # Display
     click.echo(f"Name:    {game['name']}")

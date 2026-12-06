@@ -37,18 +37,23 @@ def save_play_config(config: dict) -> None:
         # Handle write errors gracefully
         click.echo(f"Warning: Could not save configuration: {e}", err=True)
 
-def get_game_command(game_id: str) -> Optional[str]:
-    """Gets the saved command for a specific game."""
-    config = load_play_config()
-    return config.get(game_id)
+def _key(game_id: str, scope: Optional[str]) -> str:
+    """Entries are keyed '<collection>:<id>'; unscoped (legacy) entries by the bare ID."""
+    return f"{scope}:{game_id}" if scope else game_id
 
-def set_game_command(game_id: str, command: Optional[str]) -> None:
-    """Saves the chosen command for a specific game. If command is None, removes the entry."""
+def get_game_command(game_id: str, scope: Optional[str] = None) -> Optional[str]:
+    """Gets the saved command for a game in a collection, falling back to a legacy unscoped entry."""
+    config = load_play_config()
+    return config.get(_key(game_id, scope)) or config.get(game_id)
+
+def set_game_command(game_id: str, command: Optional[str], scope: Optional[str] = None) -> None:
+    """Saves the chosen command for a game. None removes it, and any legacy unscoped entry."""
     config = load_play_config()
 
     if command is None:
-        config.pop(game_id, None)  # Remove entry if exists
+        config.pop(_key(game_id, scope), None)
+        config.pop(game_id, None)
     else:
-        config[game_id] = command
+        config[_key(game_id, scope)] = command
 
     save_play_config(config)

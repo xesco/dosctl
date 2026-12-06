@@ -3,10 +3,12 @@
 import json
 from unittest.mock import patch
 
+import click
 import pytest
 
 from dosctl.lib.aliases import (
     _validate_alias,
+    aliases_for_game_id,
     list_aliases,
     remove_alias,
     remove_aliases_for_game_id,
@@ -125,3 +127,40 @@ class TestResolveGameId:
             set_alias("doom", "abc12345", "Doom (1993)")
             remove_alias("doom")
             assert resolve_game_id("doom") == "doom"
+
+
+class TestCollectionScope:
+    def test_alias_records_its_collection(self, tmp_path):
+        with _patch_aliases_file(tmp_path):
+            set_alias("doom", "abc12345", "Doom", "tdc")
+            assert list_aliases()["doom"]["collection"] == "tdc"
+
+    def test_resolves_in_its_own_collection(self, tmp_path):
+        with _patch_aliases_file(tmp_path):
+            set_alias("doom", "abc12345", "Doom", "tdc")
+            assert resolve_game_id("doom", "tdc") == "abc12345"
+
+    def test_refuses_alias_from_another_collection(self, tmp_path):
+        with _patch_aliases_file(tmp_path):
+            set_alias("doom", "abc12345", "Doom", "tdc")
+            with pytest.raises(click.ClickException, match="belongs to collection 'tdc'"):
+                resolve_game_id("doom", "mine")
+
+    def test_legacy_alias_resolves_in_any_collection(self, tmp_path):
+        with _patch_aliases_file(tmp_path):
+            set_alias("doom", "abc12345", "Doom")
+            assert resolve_game_id("doom", "mine") == "abc12345"
+
+    def test_remove_for_game_id_keeps_other_collections(self, tmp_path):
+        with _patch_aliases_file(tmp_path):
+            set_alias("doom", "abc12345", "Doom", "tdc")
+            set_alias("mydoom", "abc12345", "Doom", "mine")
+            assert remove_aliases_for_game_id("abc12345", "mine") == ["mydoom"]
+            assert list(list_aliases()) == ["doom"]
+
+    def test_aliases_for_game_id_filters_by_collection(self, tmp_path):
+        with _patch_aliases_file(tmp_path):
+            set_alias("doom", "abc12345", "Doom", "tdc")
+            set_alias("legacy", "abc12345", "Doom")
+            set_alias("mydoom", "abc12345", "Doom", "mine")
+            assert aliases_for_game_id("abc12345", "tdc") == ["doom", "legacy"]

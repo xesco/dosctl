@@ -41,12 +41,47 @@ def find_executables(game_path: Path) -> List[str]:
     return sorted(unique_executables)
 
 
+# The order DOS tries when a command has no extension.
+_DOS_EXTENSIONS = (".com", ".exe", ".bat")
+
+
+def _find_child(directory: Path, name: str) -> Optional[Path]:
+    """The entry of directory named name, ignoring case as DOS does; an exact match wins."""
+    try:
+        matches = [p for p in directory.iterdir() if p.name.lower() == name.lower()]
+    except OSError:
+        return None
+    return next((p for p in matches if p.name == name), matches[0] if matches else None)
+
+
+def resolve_executable(game_path: Path, executable_name: str) -> Optional[Path]:
+    """The file a DOS command runs: case-insensitive, with COM/EXE/BAT tried when no extension."""
+    parts = [p for p in executable_name.replace("\\", "/").split("/") if p]
+    if not parts:
+        return None
+    directory = game_path
+    for part in parts[:-1]:
+        directory = _find_child(directory, part)
+        if directory is None or not directory.is_dir():
+            return None
+
+    name = parts[-1]
+    candidates = [name]
+    if Path(name).suffix.lower() not in _DOS_EXTENSIONS:
+        candidates += [name + ext for ext in _DOS_EXTENSIONS]
+    for candidate in candidates:
+        found = _find_child(directory, candidate)
+        if found is not None and found.is_file():
+            return found
+    return None
+
+
 def executable_exists(game_path: Path, executable_name: str) -> bool:
-    """Check if an executable exists in the game directory."""
-    return (game_path / executable_name).exists()
+    """Check if a DOS command's executable exists in the game directory."""
+    return resolve_executable(game_path, executable_name) is not None
 
 
-def get_or_prompt_command(game_id, game_install_path, command_parts, configure):
+def get_or_prompt_command(game_id, game_install_path, command_parts, configure, scope=None):
     """Get the command to run, prompting if necessary.
 
     Resolves the executable to run for a game by checking (in order):
@@ -65,7 +100,7 @@ def get_or_prompt_command(game_id, game_install_path, command_parts, configure):
         return " ".join(command_parts)
 
     # Check for saved command
-    saved_command = get_game_command(game_id)
+    saved_command = get_game_command(game_id, scope)
     if saved_command:
         return saved_command
 

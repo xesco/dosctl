@@ -21,15 +21,16 @@ A collection does four things in turn.
 
 ## The classes
 
-Four classes form a tree. `BaseCollection` declares the interface. `CatalogCollection` implements the parts every collection shares: the list of games in memory, the lookup by ID and the unpacking. `ArchiveOrgCollection` reads the list from a page on the Internet Archive and downloads archives. `TotalDOSCollectionRelease14` fills in the one detail that differs between collections on that site. `LocalFileCollection` reads the list from a directory. `S3Collection` reads the list from an S3-compatible bucket.
+Seven classes form a tree. `BaseCollection` declares the interface. `CatalogCollection` implements the parts every collection shares: the list of games in memory, the lookup by ID, the archive's local path and the unpacking. `RemoteCatalogCollection` adds what a collection fetched over HTTP shares: the catalog file and the download. `ArchiveOrgCollection` reads the list from a page on the Internet Archive. `TotalDOSCollectionRelease14` fills in the one detail that differs between collections on that site. `LocalFileCollection` reads the list from a directory. `S3Collection` reads the list from an S3-compatible bucket.
 
 ```
 BaseCollection
 └── CatalogCollection
-    ├── ArchiveOrgCollection
-    │   └── TotalDOSCollectionRelease14
-    ├── LocalFileCollection
-    └── S3Collection
+    ├── RemoteCatalogCollection
+    │   ├── ArchiveOrgCollection
+    │   │   └── TotalDOSCollectionRelease14
+    │   └── S3Collection
+    └── LocalFileCollection
 ```
 
 ### BaseCollection
@@ -51,22 +52,28 @@ BaseCollection
 | `load(force_refresh=False)` | Calls `ensure_cache_is_present`, then `_populate_games_data` |
 | `get_games()` | Returns every game as a dict with the keys `id`, `name`, `year` and `full_path`; calls `_populate_games_data` first when the list is empty |
 | `find_game(game_id)` | Returns the game with that ID, or `None` |
-| `unzip_game(game_id, download_path, install_path)` | Unpacks `<download_path>/<name>.zip` into `install_path`; raises `FileNotFoundError` when the ID is unknown or the file is missing |
+| `archive_path(game_id, downloads_dir)` | Returns where the game's downloaded archive lives: `<downloads_dir>/<name> [<id>].zip`, unique per game even when two archive paths share a file name; an archive named `<name>.zip` by an older version is used instead when it exists and no other game has that name; raises `FileNotFoundError` when the ID is unknown |
+| `unzip_game(game_id, download_path, install_path)` | Unpacks the archive at `archive_path(game_id, download_path)` into `install_path`; raises `FileNotFoundError` when the ID is unknown or the file is missing |
 
 `_parse_filename(filename)` takes an archive's file name and returns a dict with `name` (the file name without its `.zip` extension, in any case) and `year` (the first four digits in parentheses, or `None`). A subclass overrides it when it needs to parse the file name differently.
 
 `unzip_game` refuses an archive whose member paths are absolute, start with a drive letter or contain `..`, so an archive cannot write outside the install directory. It unpacks into a temporary directory next to `install_path` and renames that directory into place when every member has been written, so a failed unpack leaves no half-filled install directory. When a member uses a compression method that Python's `zipfile` cannot read (PKZIP Implode, common in archives from the early 1990s), it runs the `unzip` command on the archive instead, after the same path check, and raises `RuntimeError` when `unzip` is not installed. The check, the temporary directory and the fallback are in `_unpack_archive(zip_filepath, install_path)`, which a subclass calls to unpack an archive from another place.
 
-### ArchiveOrgCollection
+### RemoteCatalogCollection
 
-`ArchiveOrgCollection` (`archive_org.py`) extends `CatalogCollection` for an Internet Archive page that lists zip archives. Its constructor reads the item name (the second-to-last part of the source URL split on `/`), which `_build_download_url` uses. It writes the list of games to the catalog file `games.txt` in the cache directory (see [The catalog file](#the-catalog-file)). It reads that file back. The table lists the methods it adds or defines.
+`RemoteCatalogCollection` (`base.py`) extends `CatalogCollection` for a collection whose list and archives are fetched over HTTP. It keeps the list in the catalog file `games.txt` in the cache directory (see [The catalog file](#the-catalog-file)). Two methods are abstract: `_fetch_paths()` returns the archive path of every game in the source, and `get_download_url(game_id)` returns the archive URL for a game, or `None` when the ID is unknown. The table lists the methods its subclasses get.
 
 | Method | What it does |
 |--------|--------------|
-| `ensure_cache_is_present(force_refresh=False)` | Downloads the source page and writes `games.txt` when the file is missing or `force_refresh` is true; prints `Downloading game list from <source>...` and `✅ Game list refreshed successfully.` |
+| `ensure_cache_is_present(force_refresh=False)` | Calls `_fetch_paths` and writes `games.txt` when the file is missing or `force_refresh` is true; prints `Downloading game list from <source>...` and `✅ Game list refreshed successfully.`; raises `click.ClickException` with `Could not list games from <source>: ...` when a request fails |
 | `_populate_games_data()` | Reads `games.txt` into memory and skips blank lines and lines without exactly four fields |
-| `get_download_url(game_id)` | Returns the archive URL for the game, or `None` when the ID is unknown |
-| `download_game(game_id, destination, force=False)` | Downloads the archive to `<destination>/<name>.zip` with a progress bar and returns that path; returns the path without downloading when the file exists and `force` is false; returns `None` after printing an error when the download fails or stops short of the size the server announced |
+| `download_game(game_id, destination, force=False)` | Downloads the archive to `archive_path(game_id, destination)` with a progress bar and returns that path; returns the path without downloading when the file exists and `force` is false; returns `None` after printing an error when the download fails or stops short of the size the server announced |
+
+`games.txt` is written to a temporary file and renamed into place, so an interrupted refresh leaves the previous catalog. A download is written to `<archive>.part` and renamed when it is complete, so an interrupted download never leaves a file that a later run takes for a finished archive.
+
+### ArchiveOrgCollection
+
+`ArchiveOrgCollection` (`archive_org.py`) extends `RemoteCatalogCollection` for an Internet Archive page that lists zip archives. Its constructor reads the item name (the second-to-last part of the source URL split on `/`), which `_build_download_url` uses. `_fetch_paths` downloads the source page and returns the URL-decoded last part of every `href` ending in `.zip`. `get_download_url(game_id)` URL-encodes the archive path and passes it to `_build_download_url`.
 
 `_build_download_url(encoded_full_path)` turns the URL-encoded archive path into the download URL. The base class raises `NotImplementedError`, so every subclass must define it.
 
@@ -95,32 +102,11 @@ A scan takes every file in the directory and its subdirectories whose extension 
 | `year` | The `year` that `_parse_filename` returns |
 | `full_path` | The archive's path relative to the directory, with `/` between parts |
 
-### LocalFileCollection
-
-`LocalFileCollection` (`local_file.py`) extends `CatalogCollection` for zip archives in a directory on the machine. The source is the directory's path. A leading `~` stands for the home directory. The collection scans the directory on every run and writes no catalog file, so an archive added to or removed from the directory shows up on the next command. The table lists the methods it defines.
-
-| Method | What it does |
-|--------|--------------|
-| `ensure_cache_is_present(force_refresh=False)` | Scans the directory; prints `✅ Found <count> games in '<directory>'.` when `force_refresh` is true; raises `click.ClickException` with `Collection directory not found: '<directory>'` when the directory does not exist |
-| `_populate_games_data()` | Scans the directory into memory |
-| `get_archive_path(game_id)` | Returns the archive's path in the directory, or `None` when the ID is unknown |
-| `download_game(game_id, destination, force=False)` | Returns the archive's path in the directory and copies nothing to `destination`; returns `None` after printing an error when the archive has gone since the scan; raises `FileNotFoundError` when the ID is unknown |
-| `unzip_game(game_id, download_path, install_path)` | Unpacks the archive from the directory into `install_path` and ignores `download_path`; raises `FileNotFoundError` when the ID is unknown or the archive has gone |
-
-A scan takes every file in the directory and its subdirectories whose extension is `.zip` in any case, sorted by path. The table gives each field of a game and where it comes from.
-
-| Field | Comes from |
-|-------|------------|
-| `id` | The first 8 characters of the SHA-1 hash of the archive's path relative to the directory, with `/` between parts |
-| `name` | The `name` that `_parse_filename` returns |
-| `year` | The `year` that `_parse_filename` returns |
-| `full_path` | The archive's path relative to the directory, with `/` between parts |
-
 Because the archive is never copied into the downloads directory, `dosctl info` never reports a game of this collection as downloaded, and `dosctl delete` never removes a file from the directory.
 
 ### S3Collection
 
-`S3Collection` (`s3.py`) extends `CatalogCollection` for zip archives in an S3-compatible bucket, reached over anonymous HTTPS. It works with AWS S3 and any S3-compatible store that allows public reads (MinIO, Backblaze B2, DigitalOcean Spaces, Wasabi). The source URI names the bucket and an optional key prefix:
+`S3Collection` (`s3.py`) extends `RemoteCatalogCollection` for zip archives in an S3-compatible bucket, reached over anonymous HTTPS. It works with AWS S3 and any S3-compatible store that allows public reads (MinIO, Backblaze B2, DigitalOcean Spaces, Wasabi). The source URI names the bucket and an optional key prefix:
 
 | Source URI | Endpoint and addressing |
 |------------|-------------------------|
@@ -128,14 +114,7 @@ Because the archive is never copied into the downloads directory, `dosctl info` 
 | `s3+https://host[:port]/bucket[/prefix]` | That host, path style: `https://host[:port]/bucket` |
 | `s3+http://host[:port]/bucket[/prefix]` | The same over plain HTTP |
 
-The constructor splits the URI with `_parse_source`, which raises `ValueError` for a URI it cannot read. The bucket name is the collection name. The table lists the methods it defines.
-
-| Method | What it does |
-|--------|--------------|
-| `ensure_cache_is_present(force_refresh=False)` | Lists the bucket and writes `games.txt` when the file is missing or `force_refresh` is true; prints `Downloading game list from <source>...` and `✅ Game list refreshed successfully.` |
-| `_populate_games_data()` | Reads `games.txt` into memory and skips blank lines and lines without exactly four fields |
-| `get_download_url(game_id)` | Returns the object URL for the game, or `None` when the ID is unknown |
-| `download_game(game_id, destination, force=False)` | Downloads the object to `<destination>/<name>.zip` with a progress bar and returns that path; returns the path without downloading when the file exists and `force` is false; returns `None` after printing an error when the download fails or stops short of the size the server announced |
+The constructor splits the URI with `_parse_source`, which raises `ValueError` for a URI it cannot read. The bucket name is the collection name. `_fetch_paths` returns the keys from `_list_zip_keys`, and `get_download_url(game_id)` returns the object URL for the game, or `None` when the ID is unknown.
 
 `_list_zip_keys` sends the S3 API's list operation (ListObjectsV2) to `GET <base URL>/?list-type=2` with the prefix when the source has one, and follows `IsTruncated`/`NextContinuationToken` pages. Keys that do not end in `.zip` (in any case) are dropped and the rest is sorted. A failed request or malformed XML raises `click.ClickException` with `Could not list games from <source>: ...`.
 
@@ -143,14 +122,14 @@ The listing is anonymous, so the bucket must allow public reads. A private bucke
 
 ## The catalog file
 
-`ArchiveOrgCollection.ensure_cache_is_present` finds every `href` ending in `.zip` on the source page and writes one line per archive to `games.txt`, with four fields separated by tabs. The table gives each field and where it comes from.
+`RemoteCatalogCollection.ensure_cache_is_present` writes one line per archive path that `_fetch_paths` returns to `games.txt`, with four fields separated by tabs. The table gives each field and where it comes from.
 
 | Field | Comes from |
 |-------|------------|
-| ID | The first 8 characters of the SHA-1 hash of the decoded archive path |
+| ID | The first 8 characters of the SHA-1 hash of the archive path |
 | Name | The `name` that `_parse_filename` returns |
 | Year | The `year` that `_parse_filename` returns, written empty when it is `None` |
-| Archive path | The last part of the `href`, URL-decoded |
+| Archive path | The path `_fetch_paths` returns: on the Internet Archive the last part of the `href`, URL-decoded; in a bucket the object key |
 
 ```
 4e771c98	2112 (19xx)(Anonymous) [Adventure, Interactive Fiction]		TDC release 14/19xx/2112 (19xx)(Anonymous) [Adventure, Interactive Fiction].zip
@@ -181,13 +160,13 @@ Adding a collection from an Internet Archive page that lists zip archives takes 
 
 ## Adding a collection of another kind
 
-A collection that is neither an Internet Archive page nor a directory extends `CatalogCollection` directly. The subclass defines `ensure_cache_is_present` and `_populate_games_data` to build the list of games, `download_game` to fetch an archive, and `unzip_game` when the archive is not at `<download_path>/<name>.zip`. `LocalFileCollection` and `S3Collection` are the models. Then steps 2 to 4 of [Adding a collection on the Internet Archive](#adding-a-collection-on-the-internet-archive) apply.
+A collection fetched over HTTP that is not an Internet Archive page extends `RemoteCatalogCollection` and defines `_fetch_paths` and `get_download_url`; `S3Collection` is the model. Any other collection extends `CatalogCollection` directly. The subclass defines `ensure_cache_is_present` and `_populate_games_data` to build the list of games, `download_game` to fetch an archive, and `unzip_game` when the archive is not at `archive_path(game_id, download_path)`; `LocalFileCollection` is the model. Then steps 2 to 4 of [Adding a collection on the Internet Archive](#adding-a-collection-on-the-internet-archive) apply.
 
 ## Files
 
 | File | Holds |
 |------|-------|
-| `base.py` | `BaseCollection` and `CatalogCollection` |
+| `base.py` | `BaseCollection`, `CatalogCollection` and `RemoteCatalogCollection` |
 | `archive_org.py` | `ArchiveOrgCollection` and `TotalDOSCollectionRelease14` |
 | `local_file.py` | `LocalFileCollection` |
 | `s3.py` | `S3Collection` |
